@@ -15,6 +15,11 @@ export interface ChatContextInput {
   /** 今天日期行,如「2026-07-20(星期一,Asia/Shanghai)」。 */
   today: string
   hasImage: boolean
+  /** 事件上下文：钩子每轮从这里重算租户/会话，绝不读模块级缓存（多租户隔离保证）。 */
+  sessionId?: string
+  runId?: string
+  tenantId?: string
+  principalId?: string
 }
 
 export interface ContextBlock {

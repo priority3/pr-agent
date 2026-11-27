@@ -12,6 +12,7 @@ import {
   subjectiveFeedback,
 } from '@/lib/db/schema'
 import { generateId } from '@/lib/utils'
+import { writeSnapshot } from './chat-background'
 
 import { getLatestHealthDailyMetrics } from './health'
 import { getRecentLifeEvents } from './life-events'
@@ -75,16 +76,6 @@ function formatDuration(seconds: number) {
   const m = Math.floor((seconds % 3600) / 60)
   if (h > 0) return `${h}小时${m}分`
   return `${m}分钟`
-}
-
-async function writeSnapshot(runId: string, step: string, state: unknown) {
-  const db = await getActivitiesDb()
-  await db.insert(agentStateSnapshots).values({
-    id: generateId('snap'),
-    runId,
-    step,
-    stateJson: serialize(state),
-  })
 }
 
 function currentWeekRange(now = new Date()) {

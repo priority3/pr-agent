@@ -174,6 +174,38 @@ export const agentStateSnapshots = sqliteTable('agent_state_snapshots', {
 })
 
 /**
+ * Event Plane:append-only 会话事件流(审计与回放契约,非运行时唯一真相源)。
+ *
+ * 一期与 pi 核心 loop 同期落地:模型可见内容、工具调用、评审、落库全部经 emit 写入,
+ * `deriveMessages` 提供纯函数重建能力(当前供 smoke / 序列 diff / 事故复盘使用),
+ * surface 三态让压缩/重写只标记不删除。运行时 loop 的输入仍由 chat.ts 拼装后交给 pi。
+ * 租户/主体字段**现在按多租户定死**(运行时单租户填常量),避免 agent-server 化时
+ * 全表回填 + 所有查询改写 + 历史数据归属不明。
+ * 唯一索引 (session_id, seq) 保证会话内单调序号,也是将来 SSE `Last-Event-ID` 补差的依据。
+ */
+export const sessionEvents = sqliteTable('session_events', {
+  id: text('id').primaryKey(),
+  tenantId: text('tenant_id').notNull().default('default'),
+  principalId: text('principal_id').notNull().default('owner'),
+  sessionId: text('session_id').notNull(),
+  runId: text('run_id').notNull(),
+  seq: integer('seq').notNull(),
+  type: text('type').notNull(),
+  /** current | shadowed | log_only */
+  surface: text('surface').notNull().default('current'),
+  /** model | client | admin */
+  visibility: text('visibility').notNull().default('client'),
+  parentSeq: integer('parent_seq'),
+  depth: integer('depth').notNull().default(0),
+  /** 幂等键（定时任务按 job+period 原子占位）；NULL 允许重复，唯一索引只约束非 NULL。 */
+  dedupeKey: text('dedupe_key'),
+  payloadJson: text('payload_json').notNull().default('{}'),
+  createdAt: integer('created_at', { mode: 'timestamp' })
+    .notNull()
+    .default(sql`(unixepoch())`),
+})
+
+/**
  * 主观反馈表 - 用户补充 RPE、疼痛、心情和备注后进入 PR 上下文
  */
 export const subjectiveFeedback = sqliteTable('subjective_feedback', {
@@ -596,3 +628,6 @@ export type NewPrChatInvite = typeof prChatInvites.$inferInsert
 
 export type PrChatDevice = typeof prChatDevices.$inferSelect
 export type NewPrChatDevice = typeof prChatDevices.$inferInsert
+
+export type SessionEvent = typeof sessionEvents.$inferSelect
+export type NewSessionEvent = typeof sessionEvents.$inferInsert

@@ -9,6 +9,7 @@
 import { Hono } from 'hono'
 
 import { missingField } from '@/lib/api-helpers'
+import { getEventsAfter, listEvents, projectEvents, type ClientView } from '@/lib/events'
 import { generateDailyReview } from '@/lib/pr/daily'
 import { chatWithPr, deleteConversationThread, listConversationMessages, listConversationThreads } from '@/lib/pr/chat'
 import { recordPrFeedbackEvent, type PrFeedbackEventType } from '@/lib/pr/feedback-loop'
@@ -123,6 +124,26 @@ pr.post('/chat', withPrChatAuth, async c => {
   })
 
   return new Response(stream, { headers: SSE_HEADERS })
+})
+
+// ── 事件流（append-only 会话事件的投影出口）──────────────────────────────
+/**
+ * GET /api/pr/events?threadId=...&after=0&view=client
+ *
+ * 客户端默认只拿白名单投影（健康数据 / 记忆 / 图片 / 模型原文绝不外泄）；
+ * view=admin 供管理后台回放原文。`after` 或 `Last-Event-ID` 做增量补差，
+ * 是三期把现有单进程 SSE 换成多实例可恢复流的现成出口。
+ */
+pr.get('/events', withPrChatAuth, async c => {
+  const threadId = c.req.query('threadId')
+  if (!threadId) return c.json({ error: 'threadId is required' }, 400)
+  const rawAfter = c.req.query('after') ?? c.req.header('Last-Event-ID') ?? '0'
+  const after = Number.parseInt(rawAfter, 10)
+  const afterSeq = Number.isFinite(after) && after > 0 ? after : 0
+  const view: ClientView = c.req.query('view') === 'admin' ? 'admin' : 'client'
+  const events = afterSeq > 0 ? await getEventsAfter(threadId, afterSeq) : await listEvents(threadId)
+  const lastSeq = events.length ? events[events.length - 1].seq : afterSeq
+  return c.json({ threadId, view, lastSeq, events: projectEvents(events, view) })
 })
 
 // ── 会话列表 ────────────────────────────────────────────────────────────

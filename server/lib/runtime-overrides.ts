@@ -14,6 +14,8 @@ import { eq, inArray } from 'drizzle-orm'
 import { decryptValue, encryptValue } from './crypto'
 import { getActivitiesDb } from './db/client'
 import { runtimeSettings } from './db/schema'
+import { emit, sha256 } from './events'
+import { generateId } from './utils'
 
 export const OVERRIDABLE_KEYS = [
   'ANTHROPIC_API_KEY',
@@ -64,13 +66,34 @@ export async function setOverride(key: OverridableKey, value: string): Promise<v
   const trimmed = value.trim()
   if (!trimmed) {
     await db.delete(runtimeSettings).where(eq(runtimeSettings.key, key))
-    return
+  } else {
+    const valueEncrypted = encryptValue(trimmed)
+    await db
+      .insert(runtimeSettings)
+      .values({ key, valueEncrypted, updatedAt: new Date() })
+      .onConflictDoUpdate({ target: runtimeSettings.key, set: { valueEncrypted, updatedAt: new Date() } })
   }
-  const valueEncrypted = encryptValue(trimmed)
-  await db
-    .insert(runtimeSettings)
-    .values({ key, valueEncrypted, updatedAt: new Date() })
-    .onConflictDoUpdate({ target: runtimeSettings.key, set: { valueEncrypted, updatedAt: new Date() } })
+
+  // 配置变更本身成为事件：谁在什么时候把自己的数据源/模型改成什么，天然可审计、
+  // 可回放、可回滚，而不是散在一次 UPDATE 里。密钥只记摘要，明文绝不入事件流。
+  // 审计失败不阻断配置生效（主业务优先），但要留痕。
+  try {
+    await emit({
+      sessionId: 'config',
+      runId: generateId('config'),
+      type: 'config.changed',
+      visibility: SECRET_KEYS.has(key) ? 'admin' : 'client',
+      payload: {
+        key,
+        source: trimmed ? 'override' : 'env',
+        secret: SECRET_KEYS.has(key),
+        // 只留 16 位指纹用于比对「是否换过值」，不可反推明文
+        valueDigest: trimmed ? sha256(trimmed).slice(0, 16) : null,
+      },
+    })
+  } catch (error) {
+    console.warn('[runtime-overrides] 配置变更事件写入失败:', (error as Error).message)
+  }
 }
 
 export interface OverrideView {

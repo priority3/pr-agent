@@ -5,6 +5,8 @@
  * 里加一行。加载(并行/超时/降级)、渲染顺序、工具聚合、结果观测都在这里统一处理,
  * chat.ts 与 prompt 模板不再随数据源增减而改。
  */
+import { createHookHost, type WaterfallHook } from '@/lib/events'
+
 import type { PrModelToolSpec } from '../model'
 
 import { activitiesProvider } from './activities'
@@ -39,6 +41,41 @@ export interface ProviderOutcome {
 }
 
 const PROVIDER_TIMEOUT_MS = 5000
+
+/**
+ * 宿主侧 waterfall 装配面：条件注入 / 硬校验 / 记忆蒸馏 / 图片口径都挂这里，
+ * 业务规则不进 pi。钩子由 createHookHost 每轮重新生成，不缓存跨轮 / 跨租户状态。
+ */
+export interface ContextAssembly {
+  input: ChatContextInput
+  blocks: ContextBlock[]
+  outcomes: ProviderOutcome[]
+}
+
+export const PR_CONTEXT_HOOKS: WaterfallHook<ContextAssembly>[] = [
+  {
+    // 已有的 `relevant` 条件注入点升格成钩子：即便 provider 判定漂移，
+    // 也在这里按本轮 input 复核一次，把不该出现的区块挡在模型上下文之外。
+    name: 'provider-relevance-guard',
+    order: 10,
+    async apply(assembly, _context, next) {
+      const downstream = await next()
+      const allowed = new Set(
+        PR_CONTEXT_PROVIDERS.filter(provider => provider.relevant?.(assembly.input) ?? true).map(p => p.key),
+      )
+      return {
+        ...downstream,
+        blocks: downstream.blocks.filter(block => allowed.has(block.key)),
+      }
+    },
+  },
+]
+
+/** 业务侧注册装配钩子（二期把 evaluator 硬校验 / 条件口径逐步挪到这里）。 */
+export function registerContextHook(hook: WaterfallHook<ContextAssembly>): void {
+  PR_CONTEXT_HOOKS.push(hook)
+  PR_CONTEXT_HOOKS.sort((a, b) => a.order - b.order)
+}
 
 function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -86,7 +123,21 @@ export async function loadContextBlocks(
     ms: item.ms,
     ...(item.error ? { discarded: item.error } : {}),
   }))
-  return { blocks, outcomes }
+
+  // 装配结果过一遍宿主侧 waterfall：钩子按 order 拦截改写，单钩子超时/抛错被隔离，
+  // 每轮从 input 重算租户上下文（pi 不参与业务规则，依赖方向保持单向）。
+  const host = createHookHost<ContextAssembly>(() => PR_CONTEXT_HOOKS.map(hook => ({ ...hook })))
+  const { assembly } = await host.assemble(
+    { input, blocks, outcomes },
+    {
+      sessionId: input.sessionId ?? 'context-assembly',
+      runId: input.runId ?? input.sessionId ?? 'context-assembly',
+      tenantId: input.tenantId,
+      principalId: input.principalId,
+      turn: 0,
+    },
+  )
+  return { blocks: assembly.blocks, outcomes: assembly.outcomes }
 }
 
 /** 所有 provider 自带工具的聚合清单(给模型)。 */

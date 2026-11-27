@@ -237,7 +237,10 @@ async function distillLlmTraits(
   if (previous && previous.memHash === memHash) return previous.llmTraits
   try {
     const prompt = buildPersonaDistillPrompt(memories)
-    const generated = await callPrModel(prompt.system, prompt.user, { maxTokens: 800 })
+    const generated = await callPrModel(prompt.system, prompt.user, {
+      maxTokens: 800,
+      eventContext: { sessionId: 'persona', runId: generateId('persona') },
+    })
     return sanitizeLlmTraits(parseModelJson(generated.content))
   } catch (error) {
     console.warn('[persona] LLM 蒸馏失败，沿用上一版:', (error as Error).message)

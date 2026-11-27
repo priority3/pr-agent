@@ -12,13 +12,14 @@
  * 注意:「没有新行」只表示本次没写入,绝不能推断成「手表没上传」——他刚跑那次往往早就
  * 同步过了,旧文案一口咬定没上传,会和上下文里列着的那次直接打架(线上真实事故)。
  *
- * 单用户单进程:状态放内存即可,进程重启丢一次观察(用户可以再说一次「同步一下」)。
- * 落库始终只有一条(terminal 守卫),失败只记日志。
+ * 观察登记/收尾写进 append-only 事件流(二期):进程重启后由 recoverSyncWatches()
+ * 从事件流重建未过期的观察,不再「重启必丢一次」。落库始终只有一条(terminal 守卫)。
  */
-import { desc, eq, gte } from 'drizzle-orm'
+import { asc, desc, eq, gte, inArray } from 'drizzle-orm'
 
 import { getActivitiesDb } from '@/lib/db/client'
-import { activities, conversationMessages, conversationThreads } from '@/lib/db/schema'
+import { activities, conversationMessages, conversationThreads, sessionEvents } from '@/lib/db/schema'
+import { emit } from '@/lib/events'
 import { generateId } from '@/lib/utils'
 
 import { writeSnapshot } from './chat-background'
@@ -47,11 +48,18 @@ function deadlineMs(): number {
   return Number.isFinite(configured) && configured > 0 ? configured : DEFAULT_DEADLINE_MS
 }
 
-function clearWatch(watch: ActiveWatch) {
+function clearWatch(watch: ActiveWatch, reason: 'completed' | 'superseded' = 'completed') {
   if (watch.timer) clearTimeout(watch.timer)
   watch.timer = null
   watch.done = true
   if (watches.get(watch.threadId) === watch) watches.delete(watch.threadId)
+  // 收尾也进事件流：recoverSyncWatches 靠「最后一条是 registered 还是 completed」判断是否重建。
+  void emit({
+    sessionId: watch.threadId,
+    runId: watch.runId,
+    type: 'observation.completed',
+    payload: { threadId: watch.threadId, runId: watch.runId, reason, kind: 'sync' },
+  }).catch(err => console.warn('[sync-watch] 观察收尾事件写入失败:', (err as Error).message))
 }
 
 function shanghaiStamp(date: Date): string {
@@ -244,7 +252,7 @@ async function tick(watch: ActiveWatch) {
  */
 export function registerSyncWatch(input: { threadId: string; runId: string }): { deadlineMs: number } | null {
   const existing = watches.get(input.threadId)
-  if (existing) clearWatch(existing)
+  if (existing) clearWatch(existing, 'superseded')
 
   const window = deadlineMs()
   const watch: ActiveWatch = {
@@ -260,7 +268,67 @@ export function registerSyncWatch(input: { threadId: string; runId: string }): {
   }
   watches.set(input.threadId, watch)
   watch.timer = setTimeout(() => void tick(watch), POLL_INTERVAL_MS)
+
+  // 观察本身成为会话事件：重启后可从事件流恢复，不再依赖进程内存。
+  // dedupeKey 防同一次工具调用重复登记；emit 尽力而为，失败只记日志、不影响本次观察。
+  void emit({
+    sessionId: input.threadId,
+    runId: input.runId,
+    type: 'observation.registered',
+    dedupeKey: `observation:${input.threadId}:${input.runId}`,
+    payload: {
+      threadId: input.threadId,
+      runId: input.runId,
+      since: watch.since.toISOString(),
+      deadline: watch.deadline,
+      kind: 'sync',
+    },
+  }).catch(err => console.warn('[sync-watch] 观察登记事件写入失败:', (err as Error).message))
   return { deadlineMs: window }
+}
+
+/**
+ * 启动时从 append-only 事件流重建未过期的同步观察。
+ *
+ * 判定：按会话取最后一条观察事件，若仍是 registered 且 deadline 未过、内存里也没有
+ * 在跑的 watch，就重建一个（since / deadline 都从事件里读，不猜）。
+ * 进程重启不再丢观察 —— 这是「事件订阅 + 幂等消费」替代内存 Map 的第一步。
+ */
+export async function recoverSyncWatches(): Promise<number> {
+  const db = await getActivitiesDb()
+  const rows = await db
+    .select()
+    .from(sessionEvents)
+    .where(inArray(sessionEvents.type, ['observation.registered', 'observation.completed']))
+    .orderBy(asc(sessionEvents.seq))
+  const pending = new Map<string, typeof rows[number]>()
+  for (const row of rows) {
+    if (row.type === 'observation.registered') pending.set(row.sessionId, row)
+    else pending.delete(row.sessionId)
+  }
+  let recovered = 0
+  for (const [threadId, row] of pending) {
+    try {
+      const payload = JSON.parse(row.payloadJson) as { runId?: string; since?: string; deadline?: number }
+      if (!payload.runId || !payload.since || !payload.deadline || payload.deadline <= Date.now()) continue
+      if (watches.has(threadId)) continue
+      const watch: ActiveWatch = {
+        threadId,
+        runId: payload.runId,
+        since: new Date(payload.since),
+        deadline: payload.deadline,
+        timer: null,
+        queryOk: false,
+        done: false,
+      }
+      watches.set(threadId, watch)
+      watch.timer = setTimeout(() => void tick(watch), POLL_INTERVAL_MS)
+      recovered++
+    } catch {
+      /* 单条脏事件不影响其他会话恢复 */
+    }
+  }
+  return recovered
 }
 
 /** 仅供测试与排查:当前是否有观察在跑。 */

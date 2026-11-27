@@ -3,6 +3,7 @@ import { serveStatic } from 'hono/bun'
 
 import { ensureDatabaseReady } from '@/bootstrap'
 import { initTracing } from '@/lib/observability/otel'
+import { recoverSyncWatches } from '@/lib/pr/sync-watch'
 import { startScheduler } from '@/lib/scheduler'
 import activitiesRoutes from '@/routes/activities'
 import jobsRoutes from '@/routes/jobs'
@@ -71,6 +72,10 @@ await initTracing()
 await ensureDatabaseReady()
 await startScheduler().catch(err =>
   console.warn('[server] startScheduler failed:', err instanceof Error ? err.message : err),
+)
+// 从 append-only 事件流恢复上次进程退出时还没收尾的同步观察（重启不丢）。
+await recoverSyncWatches().catch(err =>
+  console.warn('[server] recoverSyncWatches failed:', err instanceof Error ? err.message : err),
 )
 
 const port = Number(process.env.PORT ?? 3030)

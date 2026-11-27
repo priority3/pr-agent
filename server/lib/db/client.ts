@@ -151,6 +151,25 @@ export async function ensureActivitiesSchema(client: Client) {
         created_at integer DEFAULT (unixepoch()) NOT NULL,
         FOREIGN KEY (run_id) REFERENCES agent_runs(id) ON UPDATE no action ON DELETE cascade
       )`,
+      // Event Plane:append-only 会话事件流(一期与 pi loop 同期落地)。
+      // tenant_id / principal_id 现在按多租户定死,运行时填常量;unique(session_id, seq)
+      // 是会话内单调序号与将来 SSE 补差的依据。payload 只存结构化 JSON,绝不存图片字节。
+      `CREATE TABLE IF NOT EXISTS session_events (
+        id text PRIMARY KEY NOT NULL,
+        tenant_id text DEFAULT 'default' NOT NULL,
+        principal_id text DEFAULT 'owner' NOT NULL,
+        session_id text NOT NULL,
+        run_id text NOT NULL,
+        seq integer NOT NULL,
+        type text NOT NULL,
+        surface text DEFAULT 'current' NOT NULL,
+        visibility text DEFAULT 'client' NOT NULL,
+        parent_seq integer,
+        depth integer DEFAULT 0 NOT NULL,
+        dedupe_key text,
+        payload_json text DEFAULT '{}' NOT NULL,
+        created_at integer DEFAULT (unixepoch()) NOT NULL
+      )`,
       `CREATE TABLE IF NOT EXISTS subjective_feedback (
         id text PRIMARY KEY NOT NULL,
         activity_id text,
@@ -437,6 +456,11 @@ export async function ensureActivitiesSchema(client: Client) {
   await client.execute('CREATE INDEX IF NOT EXISTS idx_agent_runs_subject ON agent_runs(subject_type, subject_id)')
   await client.execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_runs_idempotency ON agent_runs(idempotency_key)')
   await client.execute('CREATE INDEX IF NOT EXISTS idx_agent_state_snapshots_run_id_created_at ON agent_state_snapshots(run_id, created_at)')
+  await client.execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_session_events_session_seq ON session_events(session_id, seq)')
+  await client.execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_session_events_dedupe ON session_events(dedupe_key) WHERE dedupe_key IS NOT NULL')
+  await client.execute('CREATE INDEX IF NOT EXISTS idx_session_events_session_type ON session_events(session_id, type, created_at)')
+  await client.execute('CREATE INDEX IF NOT EXISTS idx_session_events_run_id ON session_events(run_id, seq)')
+  await client.execute('CREATE INDEX IF NOT EXISTS idx_session_events_tenant_session ON session_events(tenant_id, principal_id, session_id, seq)')
   await client.execute('CREATE INDEX IF NOT EXISTS idx_subjective_feedback_activity_id ON subjective_feedback(activity_id, created_at)')
   await client.execute('CREATE INDEX IF NOT EXISTS idx_memory_items_type_status ON memory_items(type, status)')
   await client.execute('CREATE INDEX IF NOT EXISTS idx_memory_items_last_seen_at ON memory_items(last_seen_at)')

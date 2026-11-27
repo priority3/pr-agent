@@ -2,6 +2,7 @@ import { SpanStatusCode, type Span } from '@opentelemetry/api'
 import { desc, eq } from 'drizzle-orm'
 
 import { getActivitiesDb } from '@/lib/db/client'
+import { emit, sha256 } from '@/lib/events'
 import { clip, OI, withSpan } from '@/lib/observability/trace'
 import {
   agentRuns,
@@ -115,6 +116,11 @@ async function chatWithPrInner(input: ChatWithPrInput, rootSpan: Span) {
   }
 
   const runId = generateId('run')
+  /** 事件流会话粒度 = threadId；所有 step / 模型 / 工具事件落到同一条 append-only 流。 */
+  const sessionId = threadId ?? runId
+  /** 统一的 step 快照入口（闭包捕获 threadId，旁路链路二期照此接入）。 */
+  const snapshot = (step: string, state: unknown, options: Parameters<typeof writeSnapshot>[3] = {}) =>
+    writeSnapshot(runId, step, state, { sessionId, ...options })
   await db.insert(agentRuns).values({
     id: runId,
     idempotencyKey: `chat:${threadId}:${Date.now().toString(36)}`,
@@ -160,7 +166,13 @@ async function chatWithPrInner(input: ChatWithPrInput, rootSpan: Span) {
     // 每个 provider 在 registry 内独立超时/降级:任一失败都不该让对话挂掉。
     const [{ blocks, outcomes }, recentMessages] = await withSpan('pr.build_context', 'CHAIN', {}, async span => {
       const results = await Promise.all([
-        loadContextBlocks({ message: input.message, today, hasImage: images.length > 0 }),
+        loadContextBlocks({
+          message: input.message,
+          today,
+          hasImage: images.length > 0,
+          sessionId,
+          runId,
+        }),
         db
           .select()
           .from(conversationMessages)
@@ -237,7 +249,23 @@ async function chatWithPrInner(input: ChatWithPrInput, rootSpan: Span) {
     if (lastTurn && lastTurn.role === 'user') lastTurn.content += `\n\n${contextTurn}`
     else turns.push({ role: 'user', content: contextTurn })
 
-    await writeSnapshot(runId, 'build_context', {
+    // 装配证据进事件流：原文由 pi-runner 的 model.visible 登记（model-visible means logged），
+    // 这里只留摘要 + hash 供校验与客户端投影（白名单字段，原文不外泄）。
+    await emit({
+      sessionId,
+      runId,
+      type: 'context.assembled',
+      payload: {
+        blockKeys: blocks.map(block => block.key),
+        providerOutcomes: outcomes,
+        historyTurns: historyRows.length,
+        byteLength: Buffer.byteLength(contextTurn, 'utf8'),
+        contextTextHash: sha256(contextTurn),
+        priorToolCallCount: Math.min(priorToolCalls.length, 4),
+      },
+    })
+
+    await snapshot('build_context', {
       memoryIds: memoryItems.map(memory => memory.id),
       knowledgeCount: knowledge.length,
       historyTurns: historyRows.length,
@@ -276,9 +304,13 @@ async function chatWithPrInner(input: ChatWithPrInput, rootSpan: Span) {
       images,
       tools,
       executeTool: executeProviderTool,
+      // 让本次 run 的所有模型可见内容 / 工具调用 / 回复落到 threadId 这条 append-only 事件流。
+      // pi 自己不持有租户概念，tenant/principal 由这里按轮注入（单租户期填默认常量）。
+      eventContext: { sessionId, runId },
       onToolCall: (name: string, toolInput: unknown, result: string) => {
         toolCalls.push({ name, input: toolInput, resultPreview: result.slice(0, 300) })
-        void writeSnapshot(runId, 'tool_use', { name, input: toolInput, result: result.slice(0, 600) }).catch(() => {})
+        // 完整结果由 pi-runner 的 tool.completed 事件落库；这里只保留旧表兼容快照。
+        void snapshot('tool_use', { name, input: toolInput, result }).catch(() => {})
       },
     }
     // persona 带流式回调;rewrite 不带 —— 二稿 delta 交错会把客户端已收起的思考/正文搅乱,
@@ -316,8 +348,8 @@ async function chatWithPrInner(input: ChatWithPrInput, rootSpan: Span) {
         },
       )
       warnings = firstEval.warnings
-      await writeSnapshot(runId, 'draft_response', { attempt: 1, model, provider, length: answer.length })
-      await writeSnapshot(runId, 'evaluate_response', { attempt: 1, passed: firstEval.passed, warnings: firstEval.warnings })
+      await snapshot('draft_response', { attempt: 1, model, provider, length: answer.length })
+      await snapshot('evaluate_response', { attempt: 1, passed: firstEval.passed, warnings: firstEval.warnings })
 
       if (!firstEval.passed) {
         // Evaluator 不合格 → 把初稿和评审意见作为追加轮次让模型定向重写(最多一次)。
@@ -334,8 +366,8 @@ async function chatWithPrInner(input: ChatWithPrInput, rootSpan: Span) {
               return evaluation
             },
           )
-          await writeSnapshot(runId, 'draft_response', { attempt: 2, model: second.model, length: rewritten.length })
-          await writeSnapshot(runId, 'evaluate_response', { attempt: 2, passed: secondEval.passed, warnings: secondEval.warnings })
+          await snapshot('draft_response', { attempt: 2, model: second.model, length: rewritten.length })
+          await snapshot('evaluate_response', { attempt: 2, passed: secondEval.passed, warnings: secondEval.warnings })
           if (rewritten) {
             // 仅当重写真的产出内容、被采用时才算第二次尝试;空重写沿用初版,attempts 仍为 1
             attempts = 2
@@ -353,7 +385,7 @@ async function chatWithPrInner(input: ChatWithPrInput, rootSpan: Span) {
       answer = buildRuleBasedChatReply((personaError as Error).message)
       model = 'rule-based-chat-v1'
       provider = 'local-rule'
-      await writeSnapshot(runId, 'draft_response', { fallback: true, error: (personaError as Error).message })
+      await snapshot('draft_response', { fallback: true, error: (personaError as Error).message })
     }
 
     // ── persist_output (assistant message + context_json 可追溯) ──
@@ -375,7 +407,7 @@ async function chatWithPrInner(input: ChatWithPrInput, rootSpan: Span) {
         toolCalls,
       }),
     })
-    await writeSnapshot(runId, 'persist_output', { model, provider, warnings, attempts, toolCallCount: toolCalls.length })
+    await snapshot('persist_output', { model, provider, warnings, attempts, toolCallCount: toolCalls.length })
 
     await db
       .update(agentRuns)
@@ -419,7 +451,7 @@ async function chatWithPrInner(input: ChatWithPrInput, rootSpan: Span) {
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     console.warn('[pr-chat] 编排失败:', message)
-    await writeSnapshot(runId, 'failed', { error: message }).catch(() => {})
+    await snapshot('failed', { error: message }).catch(() => {})
     await db
       .update(agentRuns)
       .set({ status: 'failed', errorMessage: message, completedAt: new Date(), updatedAt: new Date() })

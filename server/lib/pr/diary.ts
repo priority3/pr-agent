@@ -3,6 +3,7 @@ import { desc, eq, gte } from 'drizzle-orm'
 import { getActivitiesDb } from '@/lib/db/client'
 import { agentRuns, agentStateSnapshots, friendDiaryEntries } from '@/lib/db/schema'
 import { generateId } from '@/lib/utils'
+import { writeSnapshot } from './chat-background'
 
 import { buildDailyContext, getRecentActivityContext, PR_DAILY_BUILDER_VERSION } from './context'
 import { applyMemoryPatch, type MemoryItemType, type MemoryPatch } from './memory'
@@ -28,16 +29,6 @@ function todayShanghai(): string {
 
 function clampConfidence(value: number) {
   return Number.isFinite(value) ? Math.min(0.95, Math.max(0.1, value)) : 0.5
-}
-
-async function writeSnapshot(runId: string, step: string, state: unknown) {
-  const db = await getActivitiesDb()
-  await db.insert(agentStateSnapshots).values({
-    id: generateId('snap'),
-    runId,
-    step,
-    stateJson: serialize(state),
-  })
 }
 
 /** 把日记 LLM 产出的 memories 数组转成 create 候选 patch(和 MemoryCurator 同样的把关)。 */
@@ -130,7 +121,7 @@ export async function generateFriendDiary(
     const generated = await callPrModel(
       buildFriendDiarySystemPrompt(),
       buildFriendDiaryUserPrompt({ periodLabel, daily, activities }),
-      { maxTokens: 2000 },
+      { maxTokens: 2000, eventContext: { sessionId: `diary_period:${periodLabel}`, runId } },
     )
     const parsed = parseModelJson(generated.content) as {
       diary?: unknown

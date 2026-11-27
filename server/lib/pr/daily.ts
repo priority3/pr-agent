@@ -7,6 +7,7 @@ import {
   agentStateSnapshots,
 } from '@/lib/db/schema'
 import { generateId } from '@/lib/utils'
+import { writeSnapshot } from './chat-background'
 
 import { buildDailyContext, PR_DAILY_BUILDER_VERSION } from './context'
 import { getLatestHealthDailyMetrics } from './health'
@@ -25,16 +26,6 @@ function serialize(value: unknown) {
 /** Today's date as YYYY-MM-DD in Asia/Shanghai (matches how health data is keyed). */
 function todayShanghai(): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date())
-}
-
-async function writeSnapshot(runId: string, step: string, state: unknown) {
-  const db = await getActivitiesDb()
-  await db.insert(agentStateSnapshots).values({
-    id: generateId('snap'),
-    runId,
-    step,
-    stateJson: serialize(state),
-  })
 }
 
 /**
@@ -104,7 +95,7 @@ export async function generateDailyReview(options: {
       const generated = await callPrModel(
         buildDailyReviewSystemPrompt(),
         buildDailyReviewUserPrompt(context),
-        { maxTokens: 2000 },
+        { maxTokens: 2000, eventContext: { sessionId: `recovery_day:${subjectId}`, runId } },
       )
       const trimmed = generated.content.trim()
       // Low floor on purpose: a genuine companion reply can be a single short line

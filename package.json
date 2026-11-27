@@ -10,10 +10,15 @@
     "start": "bun run server/index.ts",
     "typecheck": "tsc --noEmit",
     "eval": "bun run scripts/eval/run.ts",
-    "eval:seed": "bun run scripts/eval/seed.ts"
+    "eval:seed": "bun run scripts/eval/seed.ts",
+    "eval:pi": "bun run scripts/spike-pi.ts",
+    "eval:events": "bun run scripts/eval/event-plane-smoke.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.71.2",
+    "@earendil-works/pi-agent-core": "1.6.1",
+    "@earendil-works/pi-ai": "1.6.1",
+    "@earendil-works/pi-coding-agent": "1.6.1",
     "@libsql/client": "^0.15.15",
     "@opentelemetry/api": "^1.9.1",
     "@opentelemetry/exporter-trace-otlp-proto": "^0.223.0",

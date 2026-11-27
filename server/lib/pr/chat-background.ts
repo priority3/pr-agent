@@ -9,6 +9,7 @@ import { desc, eq, sql } from 'drizzle-orm'
 
 import { getActivitiesDb } from '@/lib/db/client'
 import {
+  agentRuns,
   agentStateSnapshots,
   conversationMessages,
   conversationThreads,
@@ -19,17 +20,89 @@ import { generateId } from '@/lib/utils'
 import { applyMemoryPatch, curateMemoryPatches } from './memory'
 import { callPrModel, parseModelJson } from './model'
 import { buildThreadSummarySystemPrompt, buildThreadSummaryUserPrompt } from './prompts'
+import {
+  emit,
+  type PrEvent,
+  type PrEventType,
+  type Seq,
+  type Surface,
+  type Visibility,
+} from '@/lib/events'
 
 // 与对话生成共用同一预算旋钮(thinking 模型正文预算见 chat.ts 注释)。
 const THREAD_SUMMARY_MAX_TOKENS = Number(process.env.PR_CHAT_MAX_TOKENS) || 2000
 
-export async function writeSnapshot(runId: string, step: string, state: unknown) {
+/** step 名 → 统一生命周期事件类型（终结「裸字符串 step + 5 份重复定义」）。 */
+const SNAPSHOT_EVENT_TYPES: Record<string, PrEventType> = {
+  build_context: 'context.assembled',
+  tool_use: 'tool.completed',
+  draft_response: 'model.completed',
+  evaluate_response: 'evaluation.completed',
+  persist_output: 'output.persisted',
+  failed: 'run.failed',
+  curate_memory: 'job.completed',
+  summarize_thread: 'job.completed',
+}
+
+export interface SnapshotOptions {
+  /** 事件所属会话；缺省 runId（旁路链路一期沿用，二期统一改成 threadId / jobId）。 */
+  sessionId?: string
+  parentSeq?: Seq | null
+  surface?: Surface
+  visibility?: Visibility
+  type?: PrEventType
+}
+
+/**
+ * 从 agent_runs 的 subject 推导事件会话：对话直接用 threadId，
+ * 旁路用 `subjectType:subjectId`（activity / daily / weekly / diary）。
+ * 这样旁路调用 writeSnapshot(runId, step, state) 三参数无需改动，
+ * 事件也自动落到正确的会话，而不是散成一堆 runId 孤岛。
+ */
+async function resolveSessionId(runId: string): Promise<string> {
+  const db = await getActivitiesDb()
+  const [row] = await db
+    .select({ subjectType: agentRuns.subjectType, subjectId: agentRuns.subjectId })
+    .from(agentRuns)
+    .where(eq(agentRuns.id, runId))
+    .limit(1)
+  if (!row?.subjectId) return runId
+  return row.subjectType === 'conversation' ? row.subjectId : `${row.subjectType ?? 'run'}:${row.subjectId}`
+}
+
+/**
+ * 全站唯一的 step 快照入口：写旧表（兼容 state.ts 的读路径）+ emit 到 append-only 事件流。
+ *
+ * 一期起同时写两张表：旧表仍供 state.ts 读路径，事件表供审计 / 回放 / 补差；
+ * 事件流不是运行时唯一真相源。返回的 PrEvent 带 seq，调用方可把它作为
+ * 后续事件的 parentSeq 建立因果链。
+ */
+export async function writeSnapshot(
+  runId: string,
+  step: string,
+  state: unknown,
+  options: SnapshotOptions = {},
+): Promise<PrEvent> {
   const db = await getActivitiesDb()
   await db.insert(agentStateSnapshots).values({
     id: generateId('snap'),
     runId,
     step,
     stateJson: JSON.stringify(state),
+  })
+  const payload: Record<string, unknown> =
+    state && typeof state === 'object' && !Array.isArray(state)
+      ? ({ ...(state as Record<string, unknown>), step } as Record<string, unknown>)
+      : { step, value: state }
+  const sessionId = options.sessionId ?? (await resolveSessionId(runId))
+  return emit({
+    sessionId,
+    runId,
+    type: options.type ?? SNAPSHOT_EVENT_TYPES[step] ?? 'job.completed',
+    surface: options.surface ?? 'current',
+    visibility: options.visibility ?? 'client',
+    parentSeq: options.parentSeq ?? null,
+    payload,
   })
 }
 
@@ -109,7 +182,7 @@ export async function refreshThreadSummaryInBackground(runId: string, threadId: 
     const generated = await callPrModel(
       buildThreadSummarySystemPrompt(),
       buildThreadSummaryUserPrompt(transcript),
-      { maxTokens: THREAD_SUMMARY_MAX_TOKENS },
+      { maxTokens: THREAD_SUMMARY_MAX_TOKENS, eventContext: { sessionId: threadId, runId } },
     )
     const parsed = parseModelJson(generated.content) as { title?: unknown; summary?: unknown }
     const title = typeof parsed.title === 'string' ? parsed.title.trim().replace(/["「」『』]/g, '').slice(0, 16) : ''

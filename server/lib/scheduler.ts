@@ -29,7 +29,9 @@ import { generatePrReviewsForActivities } from './pr/review'
 import { reclaimStaleRuns } from './pr/state'
 import { generateWeeklyReview } from './pr/weekly'
 import { getRuntimeSetting, getRuntimeSettings } from './config'
+import { claimJobRun, completeJobRun } from './events/jobs'
 import { cleanupOldData } from './retention'
+import { generateId } from './utils'
 
 let schedulerStarted = false
 let scheduledTasks: cron.ScheduledTask[] = []
@@ -163,21 +165,45 @@ function isSchedulerDisabled(): boolean {
 }
 
 /**
- * 给 handler 包一层记账:落一条执行历史(耗时 / 成败 / 简讯),让面板能看到
- * 「上次执行」与最近若干次结果。handler 自身抛错不再逃逸到 node-cron
- * (它会吞掉并只打印),而是被记成一条失败记录。
+ * 给 handler 包一层记账 + 事件幂等占位:
+ * - 先在共享 session_events 流上按 (job, 当天) 原子占位，跨实例共库时只有一个进程
+ *   真正执行，替代「必须靠 PR_SCHEDULER=off 人工约定」的那部分语义；
+ * - 落一条执行历史(耗时 / 成败 / 简讯)供面板看「上次执行」；
+ * - 把 job.scheduled / job.completed 写进同一条 append-only 事件流，
+ *   供管理后台与将来的 agent-server 消费侧订阅。
+ * handler 自身抛错不再逃逸到 node-cron，而是记成一条失败记录 + 失败事件。
  */
 function withRunRecording(job: JobDef): () => Promise<void> {
   return async () => {
+    const periodKey = new Intl.DateTimeFormat('en-CA', { timeZone: schedulerTimezone() }).format(new Date())
+    const runId = generateId('job')
+    let claim: { claimed: boolean; seq: number | null }
+    try {
+      claim = await claimJobRun(job.id, periodKey, runId)
+    } catch (err) {
+      // 事件层不可用时不能让整个调度器停摆：退化成本次直接执行，仍走原来的记账。
+      console.warn(`[Scheduler] ${job.id} 事件占位失败，退化为直接执行:`, (err as Error).message)
+      claim = { claimed: true, seq: null }
+    }
+    if (!claim.claimed) {
+      console.log(`[Scheduler] ${job.id} 本周期(${periodKey})已由其他实例执行，跳过（事件幂等）`)
+      return
+    }
+
     const startedAt = Math.floor(Date.now() / 1000)
     const t0 = Date.now()
     try {
       await job.handler()
-      await recordJobRun(job.id, { startedAt, durationMs: Date.now() - t0, ok: true, message: 'ok' })
+      const durationMs = Date.now() - t0
+      await recordJobRun(job.id, { startedAt, durationMs, ok: true, message: 'ok' })
+      await completeJobRun({ jobId: job.id, periodKey, runId, parentSeq: claim.seq, ok: true, durationMs }).catch(() => {})
     } catch (err) {
       const message = (err as Error).message || String(err)
       console.warn(`[Scheduler] ${job.id} failed: ${message}`)
       await recordJobRun(job.id, { startedAt, durationMs: Date.now() - t0, ok: false, message })
+      await completeJobRun({
+        jobId: job.id, periodKey, runId, parentSeq: claim.seq, ok: false, message, durationMs: Date.now() - t0,
+      }).catch(() => {})
     }
   }
 }

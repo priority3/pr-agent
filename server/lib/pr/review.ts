@@ -1,16 +1,15 @@
-import Anthropic from '@anthropic-ai/sdk'
 import { and, desc, eq, inArray } from 'drizzle-orm'
-import OpenAI from 'openai'
 
 import { getActivitiesDb } from '@/lib/db/client'
 import {
   activityReviews,
   agentRuns,
-  agentStateSnapshots,
   reviewAnnotations,
 } from '@/lib/db/schema'
 import { getRuntimeSettings } from '@/lib/config'
 import { generateId } from '@/lib/utils'
+import { writeSnapshot } from './chat-background'
+import { callPrModel } from './model'
 
 import { buildPrContext, PR_CONTEXT_BUILDER_VERSION, type PrContext } from './context'
 import { evaluateActivityReview } from './evaluator'
@@ -49,9 +48,6 @@ interface AiTextResult {
   provider: string
 }
 
-const DEFAULT_CLAUDE_MODEL = 'claude-sonnet-4-20250514'
-const DEFAULT_OPENAI_MODEL = 'gpt-4o'
-
 function toIsoDate(value: Date | string | number) {
   return value instanceof Date ? value.toISOString() : new Date(value).toISOString()
 }
@@ -74,96 +70,32 @@ function serialize(value: unknown) {
   return JSON.stringify(value)
 }
 
-async function writeSnapshot(runId: string, step: string, state: unknown) {
-  const db = await getActivitiesDb()
-  await db.insert(agentStateSnapshots).values({
-    id: generateId('snap'),
-    runId,
-    step,
-    stateJson: serialize(state),
-  })
-}
-
-async function generateWithClaude(context: PrContext, settings: Record<string, string>): Promise<AiTextResult> {
-  const apiKey = settings.ANTHROPIC_API_KEY
-  if (!apiKey) throw new Error('ANTHROPIC_API_KEY not configured')
-
-  const model = settings.PR_REVIEW_MODEL || settings.ANTHROPIC_MODEL || DEFAULT_CLAUDE_MODEL
-  const client = new Anthropic({
-    apiKey,
-    ...(settings.ANTHROPIC_BASE_URL && { baseURL: settings.ANTHROPIC_BASE_URL }),
-    // Reason: 配置的第三方网关要求 1M 上下文 beta 头,否则 /v1/messages 报"请启用 1m 上下文",
-    // 导致 AI 复盘静默回退规则模板。官方 SDK 默认不带,这里显式补上。
-    defaultHeaders: { 'anthropic-beta': 'context-1m-2025-08-07' },
-  })
-  const response = await client.messages.create({
-    model,
-    max_tokens: 900,
-    stream: false, // Reason: 部分网关不显式传就回 SSE,SDK 会把流当字符串返回
-    system: buildPrActivityReviewSystemPrompt(),
-    messages: [{ role: 'user', content: buildPrActivityReviewUserPrompt(context) }],
-  })
-  const text = response.content.find(block => block.type === 'text')
-  if (!text || text.type !== 'text') throw new Error('No text content in Claude response')
-  return { content: text.text, model, provider: 'claude' }
-}
-
-async function generateWithOpenAI(context: PrContext, settings: Record<string, string>): Promise<AiTextResult> {
-  const apiKey = settings.OPENAI_API_KEY
-  if (!apiKey) throw new Error('OPENAI_API_KEY not configured')
-
-  const model = settings.PR_REVIEW_MODEL || settings.OPENAI_MODEL || DEFAULT_OPENAI_MODEL
-  const client = new OpenAI({
-    apiKey,
-    ...(settings.OPENAI_BASE_URL && { baseURL: settings.OPENAI_BASE_URL }),
-  })
-
-  if (settings.OPENAI_API_FORMAT === 'responses') {
-    const response = await client.responses.create({
-      model,
-      instructions: buildPrActivityReviewSystemPrompt(),
-      input: [
-        {
-          role: 'user',
-          content: [{ type: 'input_text', text: buildPrActivityReviewUserPrompt(context) }],
-        },
-      ],
-      store: false,
-    })
-    const messageOutput = response.output.find(item => item.type === 'message')
-    const text = messageOutput?.content.find(item => item.type === 'output_text')
-    if (!text || text.type !== 'output_text') throw new Error('No text content in Responses API output')
-    return { content: text.text, model: response.model || model, provider: 'openai-compatible' }
-  }
-
-  const response = await client.chat.completions.create({
-    model,
-    max_tokens: 900,
-    stream: false, // Reason: 同上,防网关默认回 SSE
-    messages: [
-      { role: 'system', content: buildPrActivityReviewSystemPrompt() },
-      { role: 'user', content: buildPrActivityReviewUserPrompt(context) },
-    ],
-  })
-  const content = response.choices[0]?.message?.content
-  if (!content) throw new Error('No content in Chat Completions response')
-  return { content, model: response.model || model, provider: 'openai-compatible' }
-}
-
-async function generateReviewText(context: PrContext): Promise<AiTextResult> {
+/**
+ * 复盘文本生成：与对话共用 callPrModel（pi 唯一 loop），不再自建 Anthropic / OpenAI 客户端。
+ * PR_REVIEW_PROVIDER 指定优先通道，失败才换另一个；两者都不可用才回落规则模板。
+ * eventContext 让这次模型调用落到 `activity:<id>` 会话的 append-only 事件流。
+ */
+async function generateReviewText(
+  context: PrContext,
+  eventContext: { sessionId: string; runId: string },
+): Promise<AiTextResult> {
   const settings = await getRuntimeSettings({ force: true })
-  const provider = settings.PR_REVIEW_PROVIDER
-  const providers =
-    provider === 'claude'
-      ? [() => generateWithClaude(context, settings), () => generateWithOpenAI(context, settings)]
-      : provider === 'openai'
-        ? [() => generateWithOpenAI(context, settings), () => generateWithClaude(context, settings)]
-        : [() => generateWithClaude(context, settings), () => generateWithOpenAI(context, settings)]
+  const preferred: Array<'claude' | 'openai-compatible'> =
+    settings.PR_REVIEW_PROVIDER === 'openai'
+      ? ['openai-compatible', 'claude']
+      : ['claude', 'openai-compatible']
+  const system = buildPrActivityReviewSystemPrompt()
+  const user = buildPrActivityReviewUserPrompt(context)
 
   let lastError: Error | null = null
-  for (const runProvider of providers) {
+  for (const preferProvider of preferred) {
     try {
-      return await runProvider()
+      const result = await callPrModel(system, user, {
+        maxTokens: 900,
+        preferProvider,
+        eventContext,
+      })
+      return { content: result.content, model: result.model, provider: result.provider }
     } catch (error) {
       lastError = error instanceof Error ? error : new Error(String(error))
     }
@@ -286,7 +218,7 @@ export async function generatePrReviewForActivity(
   })
 
   try {
-    let generated = await generateReviewText(context)
+    let generated = await generateReviewText(context, { sessionId: `activity:${activityId}`, runId })
     const evaluation = evaluateActivityReview(generated.content, context)
     if (!evaluation.passed) {
       await writeSnapshot(runId, 'evaluate_response', {

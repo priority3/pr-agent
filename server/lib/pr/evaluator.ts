@@ -94,6 +94,28 @@ function checkRaceSchedule(content: string, ctx: ChatEvalContext, warnings: stri
 }
 
 /**
+ * 单位量级兜底:模型会把「米」当「公里」说出来。
+ *
+ * Reason: 线上真实事故 —— 库里存的是 21097.5 米(半马),回执给模型的文本也是
+ * 「21.0975 公里」,但回复写成「21097.5 km」。内部字段的裸数值一旦漏到用户面前,
+ * 就是这种离谱量级。只拦**不可能的量级**(距离 > 1000 km),并放过「这个月累计跑了
+ * 300 公里」这类正常表述 —— 误报会让 Evaluator 白跑一次重写,阈值必须保守。
+ */
+function checkImplausibleUnits(content: string, warnings: string[]) {
+  const CUMULATIVE_RE = /(累计|总共|一共|合计|全年|一年|本月|这月|上个月|月度|年跑量|月跑量|总里程|加起来)/
+  for (const match of content.matchAll(/(\d+(?:\.\d+)?)\s*(?:km|公里|千米)/gi)) {
+    const value = Number(match[1])
+    if (!Number.isFinite(value) || value <= 1000) continue
+    const index = match.index ?? 0
+    // 累计语义通常在数值前面(「这个月累计 1200 公里」),取前后一小段判断。
+    const clause = content.slice(Math.max(0, index - 24), index + match[0].length + 8)
+    if (CUMULATIVE_RE.test(clause)) continue
+    warnings.push('implausible_unit')
+    break
+  }
+}
+
+/**
  * Evaluator node for chat replies (FriendPersona 输出的对话回复).
  * Chat is short and free-form, so unlike activity reviews we don't require a specific
  * fact reference or a length floor — we only guard against the failure modes the doc
@@ -135,6 +157,7 @@ export function evaluateChatReply(content: string, ctx: ChatEvalContext): Evalua
     warnings.push('unsupported_environment_claim')
   }
   checkRaceSchedule(content, ctx, warnings)
+  checkImplausibleUnits(content, warnings)
   return { passed: warnings.length === 0, warnings }
 }
 

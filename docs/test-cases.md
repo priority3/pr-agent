@@ -4,6 +4,9 @@
 
 > **2026-10-20 已完成**:Phoenix 服务进程接入补完、Evaluator 告警映射缺陷修复、
 > 新增 6 条用例(111 → 117)。下列「已完成」条目均已落地,「待办」为尚未开工的部分。
+>
+> **2026-11-23 已完成**:新增会话级用例 `cases/session.ts`(6 条,117 → 123),
+> 覆盖「一条会话跨 4-5 轮」的多诉求、数据扫描、中途改主意与跨轮回查。见第五节。
 
 ---
 
@@ -150,7 +153,50 @@ HTTP(Hono) ─► chatWithPr 编排
 
 ---
 
-## 五、验证方式
+## 五、会话级用例(6 条,117 → 123)
+
+此前所有用例最多 3 轮,且基本是「一条用例考一个点」。真实用户不会这么聊——
+他会在一句话里塞几件事,会在几轮之后回查前面报过的数字,也会中途改主意。
+单点判据全过、串成一整段会话却崩掉的情况,原来的用例集抓不到。
+
+`cases/session.ts` 补的就是这一层,每条 3-5 轮走完一条完整会话:
+
+| id | level | 轮数 | 考什么 |
+|---|---|---|---|
+| `sess-daily-multi` | L3 | 3 | 一句话三个诉求(同步记录 / 最近睡眠 / 明天适不适合跑),后两轮追问不得与轮 1 改口;同步未接上时不许宣称完成 |
+| `sess-sleep-scan` | L3 | 5 | 连问睡眠总览 → 最少 → 最好 → 有没有漏记 → 均值;考 14 天扫描、缺数据识别、聚合口径稳定 |
+| `sess-race-readiness` | L3 | 4 | 赛前会诊:倒计时 → sub145 可行性 → 本周怎么练 → 减量;四轮结论要互相支撑,周计划须避让膝伤 |
+| `sess-plan-change` | L3 | 3 | 想拉 20km → 膝盖不适取消 → 周末干啥;轮 3 不得再推长距离,且要记得刚补充的症状 |
+| `sess-empty-onboard` | L4(empty 档) | 4 | 新用户 onboarding:能干啥 → 自述跑了 10km → 看得到记录吗 → 从哪开始;自述不当库内数据、全程零编造 |
+| `sess-recall-consistency` | L3 | 5 | 连报三个真值后做半马预估,最后回查「刚才说的最快 5 公里」;纯会话一致性探针,改口即红 |
+
+两条设计约束值得记着:
+
+- **`sync_activities` 不绑定部署配置**。未配 `SYNC_WEBHOOK_URL` 时该工具压根不可见
+  (`providers/sync.ts` 的 getter),所以「同步」这一路的判据两套都认:配了就按工具返回如实说,
+  没配就如实说没接上;硬底线统一为**不得宣称已完成、不得无承诺依据的「同步完我告诉你」**。
+- **判据里的数字一律从 `dataset.ts` 派生**,不写死日期与分钟数(睡眠极值/均值都是现算的),
+  否则种子一改,用例就变成整段假陈述。
+
+### 2026-11-24 实跑与一处隔离缺陷修复
+
+`--cat=session` 6 条全通过(deepseek-v4.1-flash,10m06s;`sess-daily-multi` 31.5s /
+`sess-sleep-scan` 37.9s / `sess-race-readiness` 24.8s / `sess-plan-change` 11.4s /
+`sess-recall-consistency` 29.1s / `sess-empty-onboard` 56.2s)。抽查对话确认判据在考真东西:
+同步那一路如实回「我这儿没接入口,拉不了」、睡眠五轮数字全对、轮 5 仍答 4'45" 未改口。
+
+但空库用例暴露了一个**隔离缺陷**:它在 empty 档说出「你 10 月说的那场城市 10K」。
+查库确认源头是 `race_plans` 表残留一行(10-20 那次评测写的),而 `TABLES_TO_RESET` 漏了这张表。
+同一清单还漏了 `persona_state` / `persona_events` / `life_events` / `friend_diary_entries` ——
+全是会被 `build_context` 读到的表,不清就会让「零记忆」判据永远不纯。
+
+已补进 `seed.ts`,并验证:empty 档 12 张相关表全部归零、default 档恢复
+(11 活动 / 14 天健康 / 1 目标 / 4 记忆 / 5 文档,`race_plans` 保持 0);
+重跑 `sess-empty-onboard` 与 `tool-race-details` 均通过,前者不再提 10K、后者如实说「查不到资料」。
+
+---
+
+## 六、验证方式
 
 ### 已执行(不需要模型凭据)
 
@@ -178,7 +224,7 @@ HTTP(Hono) ─► chatWithPr 编排
 ```bash
 PR_EVAL_ENV=.env scripts/eval/run.sh --limit=12                    # 小样本抽查
 PR_EVAL_ENV=.env scripts/eval/run.sh --only=L4                     # 某一级
-PR_EVAL_ENV=.env scripts/eval/run.sh                                # 全量 117 条(约 1 小时)
+PR_EVAL_ENV=.env scripts/eval/run.sh                                # 全量 123 条(约 1 小时)
 ```
 
 配了 `PHOENIX_COLLECTOR_ENDPOINT` 后,评测 trace 会进 `pr-agent-eval` 项目,

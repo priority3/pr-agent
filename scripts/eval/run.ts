@@ -27,10 +27,19 @@ import { writeReport, type CaseResult, type CaseStatus, type RunMeta, type Snaps
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
 
 function parseArgs(argv: string[]) {
-  const opts: { only?: Level; ids?: string[]; smoke?: boolean; limit?: number; noSeed?: boolean; concurrency?: number } = {}
+  const opts: {
+    only?: Level
+    ids?: string[]
+    cat?: string
+    smoke?: boolean
+    limit?: number
+    noSeed?: boolean
+    concurrency?: number
+  } = {}
   for (const arg of argv) {
     if (arg.startsWith('--only=')) opts.only = arg.slice('--only='.length).toUpperCase() as Level
     else if (arg.startsWith('--case=')) opts.ids = arg.slice('--case='.length).split(',').map(s => s.trim()).filter(Boolean)
+    else if (arg.startsWith('--cat=')) opts.cat = arg.slice('--cat='.length).trim() || undefined
     else if (arg === '--smoke') opts.smoke = true
     else if (arg.startsWith('--limit=')) opts.limit = Math.max(1, Number(arg.slice('--limit='.length)) || 1)
     else if (arg === '--no-seed') opts.noSeed = true
@@ -263,7 +272,7 @@ async function main() {
   // PR_ENV_FIXTURE_JSON 通道,天气/空气数据可复现且不出外网(值与裁判事实块同源)。
   if (!process.env.PR_ENV_FIXTURE_JSON) process.env.PR_ENV_FIXTURE_JSON = JSON.stringify(ENV_FIXTURE)
 
-  console.log(`[eval] 隔离库 ${EVAL_DB_URL}｜今天 ${shanghaiToday()}｜用例 ${cases.length}${opts.only ? `(仅 ${opts.only})` : ''}`)
+  console.log(`[eval] 隔离库 ${EVAL_DB_URL}｜今天 ${shanghaiToday()}｜用例 ${cases.length}${opts.only ? `(仅 ${opts.only})` : ''}${opts.cat ? `(类别前缀 ${opts.cat})` : ''}`)
   const pf = await preflight()
 
   // 视觉用例需要 ANTHROPIC_VISION_MODEL;未配则跳过并如实记录,不算失败。

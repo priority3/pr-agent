@@ -152,7 +152,7 @@ L4 本轮输入            动态        用户原话 + 图片
 1. 给 `ContextBlock` 加 `kind` 字段 + 开闭标记，保持排序稳定（对齐 Codex 的 fragment 抽象）。
 2. 把"只有某类数据存在时才成立"的规则从 L0 挪到 L3 条件注入（赛程、同步、赛事资料）。
 3. 剩余 L0 只留身份 + 口吻 + 边界，目标 ~800 字符。
-4. 跑 `bun run eval`（117 条）确认不掉分——**本仓无 `.env` 与 API key，回归需要补 key 才能验证**。
+4. 跑 `bun run eval`（123 条）确认不掉分——**本仓无 `.env` 与 API key，回归需要补 key 才能验证**。
 
 ### 落地记录（2026-10-21，前三步已完成）
 
@@ -174,6 +174,10 @@ L4 本轮输入            动态        用户原话 + 图片
 
 ---
 
-## 待确认
+## 已确认
 
-- **dsh** 指哪个产品没查到（可能是某个内部/小众工具名），需要指个仓库或文档我再补一节。
+- **dsh = DeepSeek Harness**：DeepSeek 开源的 Agent 运行时
+  （`github.com/deepseek-ai/deepseek-harness`，MIT，基于 vendored 的 Cordis 插件内核），
+  截至 2026-11 为 0.2.x 开发者预览期，接口仍在演进。Session Log / deriveMessages /
+  waterfall 的原貌，以及本项目「只借契约、不借事件溯源架构」的取舍，
+  见 `docs/events.md` 第 10 节。

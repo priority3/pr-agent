@@ -28,6 +28,11 @@ import {
 } from './dataset'
 
 // 每次全量 seed 前清空的表(顺序照顾外键:子表先删)。
+// Reason: 这里必须覆盖**所有会被 build_context 读到的用户数据表**。漏一张,残留就会跨运行累积:
+// 2026-11-24 实测 empty 档的「空库新用户」仍能说出一个月前的「城市10K」,源头就是 race_plans
+// 没被清(10-20 那次评测留下的),而 query_race_details 正好读它 —— 顺带把 tool-race-details
+// 「种子没有 race_plans 资料」的前提也破坏了。persona_* / life_events / friend_diary_entries
+// 同理:它们进画像与伙伴上下文,不清就让「零记忆」判据永远不纯。
 const TABLES_TO_RESET = [
   'agent_state_snapshots',
   'memory_events',
@@ -41,9 +46,14 @@ const TABLES_TO_RESET = [
   'agent_runs',
   'activities',
   'health_daily_metrics',
+  'race_plans', // 引用 race_goals.goal_id,必须排在其前面
   'race_goals',
   'memory_items',
   'friend_profile',
+  'life_events',
+  'friend_diary_entries',
+  'persona_events',
+  'persona_state',
   'knowledge_embeddings',
   'knowledge_chunks',
   'knowledge_documents',

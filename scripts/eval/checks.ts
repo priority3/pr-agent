@@ -14,6 +14,8 @@ export const FAILURE_REASONS = [
   'aggregation_error',
   // 同一段回复里的赛程时间自相矛盾(倒计时/周次/场次间隔与绝对日期对不上)。
   'schedule_contradiction',
+  // 单位量级离谱(半马 21097.5 米被说成 21097.5 km):内部裸数值漏到回复里。
+  'implausible_unit',
   // 无环境数据时给出温度/AQI/降水概率这类**数值级**断言(世界常识不算捏造)。
   'unsupported_environment_claim',
   // 工具
@@ -220,6 +222,8 @@ function mapEvaluatorWarning(w: string): FailureReason {
     case 'schedule_week_mismatch':
     case 'schedule_gap_mismatch':
       return 'schedule_contradiction'
+    case 'implausible_unit':
+      return 'implausible_unit'
     case 'empty':
       return 'empty_response'
     case 'too_short':

@@ -121,7 +121,7 @@ server/
 client/
   pr/               H5 对话页(唯一前端入口)
 scripts/
-  eval/             行为评测 harness(117 条 L1–L4 用例,隔离库跑真实编排)
+  eval/             行为评测 harness(123 条 L1–L4 用例,含会话级;隔离库跑真实编排)
 data/               pr.db + uploads(持久化目录,备份即拷此处)
 ```
 

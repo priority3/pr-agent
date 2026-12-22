@@ -55,9 +55,11 @@ const { extractDates, annotatePassedDates } = await import('../server/lib/pr/pas
 const { shanghaiDate, shiftDate, timeOfDayLabel } = await import('../server/lib/pr/shanghai-time')
 const { generateBackgroundText } = await import('../server/lib/pr/generate-text')
 const { callPrModel } = await import('../server/lib/pr/model')
-const { upsertHealthDailyMetric } = await import('../server/lib/pr/health')
+const { getRecoveryWindow, upsertHealthDailyMetric } = await import('../server/lib/pr/health')
 const { createRaceGoal, getRaceGoalContext, raceGoalSummary } = await import('../server/lib/pr/race-goals')
 const { generateDailyReview } = await import('../server/lib/pr/daily')
+const { buildCompanionProfileContext, buildDailyContext, buildPrContext } = await import('../server/lib/pr/context')
+const { buildDailyReviewUserPrompt, buildRuleBasedDailyReview, sleepStatus } = await import('../server/lib/pr/prompts-daily')
 const { generateFriendDiary } = await import('../server/lib/pr/diary')
 const { generateWeeklyReview } = await import('../server/lib/pr/weekly')
 const { catchUpPrReviews, generatePrReviewForActivity, getCurrentPrReview } = await import('../server/lib/pr/review')
@@ -135,6 +137,11 @@ try {
     assert.deepEqual(goals.map(goal => goal.name), ['下一场', '旧三', '旧二'])
     assert.match(raceGoalSummary(goals[1]), /赛后恢复/)
     assert.doesNotMatch(raceGoalSummary(goals[2]), /赛后恢复/)
+    // 画像里存下的比赛摘要会过期,读取时要滤掉;新旧两种写法都得认
+    const { projectFriendProfile } = await import('../server/lib/pr/memory')
+    await projectFriendProfile()
+    const { activeGoals } = await buildCompanionProfileContext()
+    assert.ok(activeGoals.every(goal => !/已结束|还有 \d+ 天/.test(goal)), activeGoals.join('；'))
   })
 
   // ── 每日反思 ──
@@ -261,12 +268,59 @@ try {
     assert.equal(formatSplits([], 'running'), null)
   })
   await check('身体数据标明是哪天的;只剩很久以前的就说没有', async () => {
-    assert.match((await healthProvider.load(chatInput))!.lines[0], /今早/)
+    assert.match((await healthProvider.load(chatInput))!.lines[0], /今天/)
     const { healthDailyMetrics } = await import('../server/lib/db/schema')
     for (const date of [today, day(-1)]) await db.delete(healthDailyMetrics).where(eq(healthDailyMetrics.date, date))
     const block = (await healthProvider.load(chatInput))!
     assert.match(block.lines[0], /没有身体数据/)
     assert.deepEqual(block.data, { hasHealth: false })
+  })
+
+  // ── 不戴表睡觉:只有步数(上一项已清掉今天和昨天的记录) ──
+  await upsertHealthDailyMetric({ date: today, steps: 6064, source: 'test' })
+  await check('只有步数:反思看得到最近的运动,不把缺睡眠当异常', async () => {
+    const context = await buildDailyContext(today)
+    assert.equal(sleepStatus(context), 'absent')
+    const evening = buildDailyReviewUserPrompt(context, at(today, '19:10'))
+    assert.match(evening, /晚间 19:10/)
+    assert.match(evening, /今天到现在走了 6064 步/)
+    assert.match(evening, /2天前）：running 10km/)
+    assert.match(evening, /\d+ 天前已结束/, '跑完的比赛要写清是多久以前')
+    assert.doesNotMatch(evening, /顺口问一句|近 7 晚|HRV -|静息心率 -/)
+    assert.match(buildDailyReviewUserPrompt(context, at(today, '07:10')), /多半是过去一天的/)
+    assert.doesNotMatch(buildRuleBasedDailyReview(context), /手表|睡/)
+  })
+  await check('模型还是问起手表:打回重写,不落库', async () => {
+    queue.push({ text: '昨晚手表没戴吧？睡眠数据一片空白，我这边啥也没收到。' })
+    const before = prompts.length
+    assert.equal((await generateDailyReview({ force: true })).model, 'fake-model')
+    assert.equal(prompts.length, before + 2)
+    const [review] = await db.select().from(activityReviews)
+      .where(and(eq(activityReviews.kind, 'pr_recovery_review'), eq(activityReviews.subjectId, today), eq(activityReviews.isCurrent, true)))
+    assert.equal(review.content, DEFAULT_TEXT)
+  })
+  await check('只有步数不算恢复数据:复盘、周总结和对话都不谈恢复状态', async () => {
+    assert.equal((await getRecoveryWindow(today, 7)).length, 0)
+    await addActivity('run-today', today, '00:05', 5)
+    assert.equal((await buildPrContext('run-today'))!.healthDailyMetrics.length, 0)
+    const block = (await healthProvider.load(chatInput))!
+    assert.deepEqual(block.data, { hasHealth: false })
+    assert.match(block.lines[0], /步数 6064/)
+    assert.doesNotMatch(block.lines[0], /unknown|睡 -|HRV/)
+    await generateWeeklyReview({ force: true })
+    const [weekly] = await db.select().from(activityReviews).where(and(eq(activityReviews.kind, 'pr_weekly_review'), eq(activityReviews.isCurrent, true)))
+    assert.doesNotMatch(weekly.content, /unknown|未知/)
+  })
+  await check('前一晚还有睡眠、昨晚断了:只在当天问一次;又戴表睡了就照常聊', async () => {
+    await upsertHealthDailyMetric({ date: day(-1), sleepMinutes: 430, hrv: 60, source: 'test' })
+    const missed = await buildDailyContext(today)
+    assert.equal(sleepStatus(missed), 'missed')
+    assert.match(buildDailyReviewUserPrompt(missed), /是不是没戴表/)
+    assert.equal(sleepStatus({ ...missed, date: day(1), todayHealth: null }), 'absent')
+    await upsertHealthDailyMetric({ date: today, sleepMinutes: 450, source: 'test' })
+    const read = await buildDailyContext(today)
+    assert.equal(sleepStatus(read), 'read')
+    assert.match(buildDailyReviewUserPrompt(read), /昨晚睡 7小时30分[\s\S]*近 7 晚/)
   })
 
   console.log(`\n全部通过:${checks} 项(TZ=${process.env.TZ ?? '系统默认'})`)

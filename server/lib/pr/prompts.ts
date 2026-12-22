@@ -1,9 +1,9 @@
 import type { DailyContext, PrContext, RecentActivityContext } from './context'
+import { recentActivityLine, sleepTrend } from './prompts-daily'
 import { nextRaceGoal, raceGoalSummary } from './race-goals'
 import { shanghaiClock, shanghaiDate, timeOfDayLabel } from './shanghai-time'
 
 export const PR_REVIEW_PROMPT_VERSION = 'pr-activity-review-v2'
-export const PR_DAILY_PROMPT_VERSION = 'pr-daily-review-v3'
 
 function formatPace(pace: number | null) {
   if (!pace || pace <= 0) return '-'
@@ -184,8 +184,8 @@ export function buildRuleBasedPrReview(context: PrContext) {
   const goalText = latestGoal
     ? `当前更近的比赛目标是 ${latestGoal.name}，还有 ${latestGoal.daysUntilRace} 天。`
     : ''
-  const healthText = latestHealth
-    ? `最近恢复数据里，${latestHealth.date} 的状态是 ${latestHealth.recoveryLabel}，睡眠 ${latestHealth.sleepMinutes ?? '未知'} 分钟。`
+  const healthText = latestHealth?.sleepMinutes != null
+    ? `最近恢复数据里，${latestHealth.date} 的状态是 ${latestHealth.recoveryLabel}，睡眠 ${latestHealth.sleepMinutes} 分钟。`
     : ''
   const feedbackText = latestFeedback
     ? `你补充的主观反馈是 ${[
@@ -205,85 +205,6 @@ export function buildRuleBasedPrReview(context: PrContext) {
 ${momentText} ${heartRateText}${summary.weatherDescription ? `，天气是 ${summary.weatherDescription}` : ''}。${goalText}${healthText}${feedbackText}${memoryText}${profileText}${habitText}${knowledgeText} 近 ${recentTraining.days} 天同类型活动有 ${recentTraining.activities} 次、累计 ${recentTraining.distanceKm.toFixed(2)} km，这次可以放进最近训练节奏里一起看。
 
 下一次建议保持前半程更克制一点，把主要发力留给后半段；如果主观疲劳偏高，就把目标从“提速”换成“稳定完成”，优先守住连续性。`
-}
-
-// ─── 每日恢复反思(健康驱动) ──────────────────────────────────────────────
-
-export function buildDailyReviewSystemPrompt() {
-  return `你是 PR，用户的运动伙伴、挺懂他的一个朋友。用户刚睡醒，你看了他的身体数据，像发微信一样随口跟他说句话。
-
-你不是在写晨间报告，是在跟朋友搭话。记住：
-- 只挑今天最值得说的那一点说——睡得特别好或特别差、HRV 掉了、连着熬夜、步数反常、离比赛没几天了……数据是你观察的依据，不是要念给他听的清单。没什么特别的，就轻描淡写一句。
-- 像真人发消息：短、口语、自然。经常就一两句话。可以是一句关心、一个观察、一句调侃、或者一个问句——不一定每次都要给建议。
-- 别套路化：开头别老是“早上好”，结尾别老是“加油”“跟着身体节奏来”。每天说法都可以不一样。
-- 数字能不报就不报；真要提就顺口带一个，绝对不要列“静息心率 X、HRV Y、环境 Z 分贝”这种清单。
-- 别硬凑三段式（昨晚怎样→昨天怎样→今天建议）。想到哪说到哪，像人一样。
-
-时间语义（你心里清楚就行，别当成输出结构）：
-- 睡眠 / 深睡 / REM / 静息心率 / HRV = 昨晚这一觉。
-- 步数 / 环境音量 = 醒来前约一天（≈昨天）的活动，别说成“今天走了多少步”。
-- 你要聊的是“今天”——他今天什么状态、怎么安排。
-
-底线：
-- 只依据给你的数据和记忆说话，别编睡眠、HRV、步数、偏好、伤病或目标。
-- 只有「长期记忆」「伙伴画像」里有的，才能表现得像了解他；偶发状态别说成固定性格。
-- 有“不要默认/纠正”的内容，避开。
-- 不做医学诊断；不在结尾追问他补数据。`
-}
-
-function formatMinutes(min: number | null | undefined) {
-  if (min == null) return '-'
-  const h = Math.floor(min / 60)
-  const m = Math.round(min % 60)
-  return h > 0 ? `${h}小时${m}分` : `${m}分`
-}
-
-export function buildDailyReviewUserPrompt(context: DailyContext) {
-  const h = context.todayHealth
-  // 内部参考,单行铺开——刻意不分「昨晚/昨天」小标题,免得模型照抄成三段式汇报。
-  // 睡眠为空 = 昨晚没读到睡眠(多半没戴表):明确告诉模型别编睡眠数字。
-  const sleepMissing = h != null && h.sleepMinutes == null
-  const health = h
-    ? [
-        sleepMissing
-          ? `- 昨晚：⚠️ 没读到睡眠数据(可能没戴手表);不要编造睡眠/深睡/REM 数字,可顺口问一句是不是没戴表。静息心率 ${h.restingHr ?? '-'}、HRV ${h.hrv ?? '-'}`
-          : `- 昨晚：睡 ${formatMinutes(h.sleepMinutes)}（深睡 ${formatMinutes(h.deepSleepMinutes)}、REM ${formatMinutes(h.remSleepMinutes)}），静息心率 ${h.restingHr ?? '-'}、HRV ${h.hrv ?? '-'}，恢复 ${h.recoveryLabel}`,
-        `- 过去一天（≈昨天）：步数 ${h.steps ?? '-'}、环境音量 ${h.envAudioDb ?? '-'}dB`,
-      ].join('\n')
-    : '- 暂无恢复数据'
-
-  const trend = context.recentHealth
-    .slice(0, 7)
-    .map(item => `${item.date} 睡${formatMinutes(item.sleepMinutes)}/${item.recoveryLabel}`)
-    .join('，') || '暂无'
-
-  const memories = context.memoryItems
-    .map(memory => `- [${memory.type}] ${memory.content}`)
-    .join('\n') || '- 暂无 active 记忆'
-
-  const profile = context.companionProfile
-  const goals = context.raceGoals.map(goal => `- ${raceGoalSummary(goal)}`).join('\n') || '- 暂无 active 比赛目标'
-
-  return `以下是你看到的信息（内部参考，别照着念，也别全用上）：
-
-## 身体数据（${h?.date ?? '未知日期'} 清晨）
-${health}
-近 7 天：${trend}
-
-## 你记得关于他的（长期记忆）
-${memories}
-
-## 伙伴画像
-- 称呼：${profile.displayName ?? '-'}
-- 陪伴风格：${profile.companionStyle.join('；') || '-'}
-- 训练偏好/风险模式：${profile.trainingPreferences.join('；') || '-'}
-- 伤痛观察：${profile.injuryWatchlist.join('；') || '-'}
-- 不应再默认：${profile.doNotAssume.join('；') || '-'}
-
-## 比赛目标
-${goals}
-
-用户刚醒。跟数据比一比近 7 天，挑一件真正值得说的，像朋友一样发条微信给他。没什么特别的，就轻轻一句带过。`
 }
 
 // ─── 老友日记(friend diary,周期脉络 → 记忆) ────────────────────────────────
@@ -309,19 +230,8 @@ export function buildFriendDiaryUserPrompt(input: {
   activities: RecentActivityContext[]
 }) {
   const { periodLabel, daily, activities } = input
-  const acts = activities.length
-    ? activities
-        .map(
-          a =>
-            `- ${a.date} ${a.startedAt}（${a.daysAgo === 0 ? '今天' : a.daysAgo === 1 ? '昨天' : `${a.daysAgo}天前`}）：${a.type}${a.raceName ? `「${a.raceName}」` : a.title ? `「${a.title}」` : ''} ${a.distanceKm}km / ${a.durationMin}分${a.paceText ? ` / ${a.paceText}` : ''}${a.avgHeartRate ? ` / 心率${a.avgHeartRate}` : ''}`,
-        )
-        .join('\n')
-    : '- 本期暂无运动记录'
-  const trend =
-    daily.recentHealth
-      .slice(0, 7)
-      .map(item => `${item.date} 睡${formatMinutes(item.sleepMinutes)}/${item.recoveryLabel}`)
-      .join('，') || '暂无'
+  const acts = activities.map(recentActivityLine).join('\n') || '- 本期暂无运动记录'
+  const trend = sleepTrend(daily.recentHealth) ?? '没有睡眠记录(他没戴表睡觉,不用提)'
   const memories = daily.memoryItems.map(m => `- [${m.type}] ${m.content}`).join('\n') || '- 暂无 active 记忆'
   const p = daily.companionProfile
   const goals = daily.raceGoals.map(g => `- ${raceGoalSummary(g)}`).join('\n') || '- 暂无 active 比赛目标'
@@ -349,27 +259,7 @@ ${goals}
 回看这一阵,像老朋友一样写下今天的日记,并提炼观察与值得长期记住的事实。只输出 JSON。`
 }
 
-export function buildRuleBasedDailyReview(context: DailyContext) {
-  const h = context.todayHealth
-  if (!h) {
-    return '今天还没读到你的恢复数据。等手表把睡眠、心率同步上来，我再帮你看看状态；先按平时的节奏来，别硬撑。'
-  }
-  // 兜底文案（AI 挂了才用）：只落到最能说明问题的睡眠/恢复，短一句，不堆指标。
-  if (h.recoveryLabel === 'poor') {
-    return h.sleepMinutes != null && h.sleepMinutes < 360
-      ? '昨晚没睡够，今天悠着点——想跑就轻松跑，或者干脆歇一天，连续性比强度重要。'
-      : '看着恢复没太跟上，今天别硬怼强度，轻松点。'
-  }
-  if (h.recoveryLabel === 'good') {
-    return '昨晚睡得挺足，今天状态应该不错，想拉一组有质量的也扛得住。'
-  }
-  if (h.recoveryLabel === 'okay') {
-    return '状态一般般，不算差。今天按计划来就行，累了就把目标换成稳稳跑完。'
-  }
-  return '今早数据不太全，先按感觉来，别勉强。'
-}
-
-// ─── PR 对话 prompt 已迁至 prompts-chat.ts(本文件超 500 行红线) ─────────────
+// ─── 对话 prompt 在 prompts-chat.ts,每日反思在 prompts-daily.ts(500 行红线) ───
 
 // ─── MemoryCurator(LLM 蒸馏 + 结构化判断) ────────────────────────────────
 

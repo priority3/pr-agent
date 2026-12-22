@@ -13,7 +13,7 @@ import {
 import { generateId } from '@/lib/utils'
 import { writeSnapshot } from './chat-background'
 
-import { getHealthWindow } from './health'
+import { getRecoveryWindow } from './health'
 import { getRecentLifeEvents } from './life-events'
 import { listContextMemories, projectFriendProfile } from './memory'
 import { getRaceGoalContext, nextRaceGoal } from './race-goals'
@@ -46,7 +46,7 @@ interface WeeklyContext {
     cyclingDistanceKm: number
   }
   raceGoals: Awaited<ReturnType<typeof getRaceGoalContext>>
-  healthDailyMetrics: Awaited<ReturnType<typeof getHealthWindow>>
+  healthDailyMetrics: Awaited<ReturnType<typeof getRecoveryWindow>>
   lifeEvents: Awaited<ReturnType<typeof getRecentLifeEvents>>
   memoryItems: Awaited<ReturnType<typeof listContextMemories>>
   feedback: Array<{
@@ -135,7 +135,7 @@ async function buildWeeklyContext(start: Date, end: Date): Promise<WeeklyContext
 
   const [raceGoals, healthDailyMetrics, lifeEvents, memoryItems] = await Promise.all([
     getRaceGoalContext(3),
-    getHealthWindow(shanghaiDate(end), 7),
+    getRecoveryWindow(shanghaiDate(end), 7),
     getRecentLifeEvents(7, 8),
     listContextMemories(8),
   ])
@@ -169,8 +169,8 @@ function buildWeeklyReviewContent(context: WeeklyContext) {
   const goalText = latestGoal
     ? `离 **${latestGoal.name}** 还有 ${latestGoal.daysUntilRace} 天，这周的训练可以继续围绕这个目标做连续性建设。`
     : '这周还没有明确 active 比赛目标，复盘先以训练连续性和恢复状态为主。'
-  const healthText = latestHealth
-    ? `最近恢复记录里，${latestHealth.date} 的状态是 **${latestHealth.recoveryLabel}**，睡眠 ${latestHealth.sleepMinutes ?? '未知'} 分钟。`
+  const healthText = latestHealth?.sleepMinutes != null
+    ? `最近恢复记录里，${latestHealth.date} 的状态是 **${latestHealth.recoveryLabel}**，睡眠 ${latestHealth.sleepMinutes} 分钟。`
     : '恢复数据暂时还少，所以这周不硬判断睡眠或 HRV 趋势。'
   const feedbackText = feedback
     ? `你本周补过主观反馈：${[feedback.rpe ? `RPE ${feedback.rpe}/10` : null, feedback.mood, feedback.note].filter(Boolean).join('，')}。`

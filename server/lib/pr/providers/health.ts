@@ -1,9 +1,20 @@
-import { getHealthWindow } from '../health'
+import { getHealthWindow, hasRecoveryReading, type HealthDailyMetricContext } from '../health'
 import { shanghaiDate } from '../shanghai-time'
 
 import type { ContextProvider } from './types'
 
 const SNAPSHOT_DAYS = 7
+
+/** 只列有读数的项;没戴表时只剩步数,别摆一排「-」让模型去追问。 */
+function readings(metric: HealthDailyMetricContext): string {
+  return [
+    metric.sleepMinutes != null ? `睡 ${metric.sleepMinutes} 分、恢复 ${metric.recoveryLabel}` : null,
+    metric.restingHr != null ? `静息心率 ${metric.restingHr}` : null,
+    metric.hrv != null ? `HRV ${metric.hrv}` : null,
+    metric.steps != null ? `步数 ${metric.steps}` : null,
+    metric.sleepMinutes == null ? '没有睡眠记录（他没戴表睡觉时就没有，他不问就别提）' : null,
+  ].filter(Boolean).join('、')
+}
 
 /**
  * 最近身体数据:快照只带最新一天;趋势/前几天走自带的 query_health_daily 工具
@@ -22,10 +33,10 @@ export const healthProvider: ContextProvider = {
       title: '# 最近身体数据',
       lines: latest
         ? [
-            `- ${latest.date}${age > 0 ? `（${age} 天前的数据）` : '（今早）'}：睡 ${latest.sleepMinutes ?? '-'} 分、静息心率 ${latest.restingHr ?? '-'}、HRV ${latest.hrv ?? '-'}、步数 ${latest.steps ?? '-'}、恢复 ${latest.recoveryLabel}`,
+            `- ${latest.date}${age > 0 ? `（${age} 天前的数据）` : '（今天）'}：${readings(latest)}`,
           ]
         : [`- 最近 ${SNAPSHOT_DAYS} 天没有身体数据`],
-      data: { hasHealth: Boolean(latest) },
+      data: { hasHealth: Boolean(latest && hasRecoveryReading(latest)) },
     }
   },
   tools: [

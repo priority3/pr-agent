@@ -8,11 +8,12 @@ import { writeSnapshot } from './chat-background'
 import { buildDailyContext, PR_DAILY_BUILDER_VERSION } from './context'
 import { generateBackgroundText } from './generate-text'
 import {
-  PR_DAILY_PROMPT_VERSION,
+  assertDailyReviewUsable,
   buildDailyReviewSystemPrompt,
   buildDailyReviewUserPrompt,
   buildRuleBasedDailyReview,
-} from './prompts'
+  PR_DAILY_PROMPT_VERSION,
+} from './prompts-daily'
 import { shanghaiDate } from './shanghai-time'
 
 function serialize(value: unknown) {
@@ -114,10 +115,7 @@ async function writeDailyReview(subjectId: string, force = false) {
         system: buildDailyReviewSystemPrompt(),
         user: buildDailyReviewUserPrompt(context),
         eventContext: { sessionId: `recovery_day:${subjectId}`, runId },
-        // 门槛刻意放低:朋友随口一句「睡够了，今天可以放开跑」就是合格的反思,只拦近乎空白的。
-        validate: text => {
-          if (text.length < 12) throw new Error(`正文过短(${text.length} 字)`)
-        },
+        validate: text => assertDailyReviewUsable(text, context),
       })
       content = generated.content
       model = generated.model

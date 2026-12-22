@@ -11,13 +11,14 @@ import {
 import { getActivitiesDb } from '@/lib/db/client'
 import { activities } from '@/lib/db/schema'
 
-import { getHealthWindow, type HealthDailyMetricContext } from './health'
+import { getHealthWindow, getRecoveryWindow, type HealthDailyMetricContext } from './health'
 import { listSubjectiveFeedbackForActivity, type SubjectiveFeedbackContext } from './feedback'
 import { getRaceGoalContext, type RaceGoalContext } from './race-goals'
 import { retrieveKnowledge, type KnowledgeContext } from './rag'
 import { getFriendProfile, listContextMemories, type MemoryContext } from './memory'
+import { queryActivityContext, type RecentActivityContext } from './activity-query'
 import { annotatePassedDates } from './passed-dates'
-import { shanghaiDate, timeOfDayLabel } from './shanghai-time'
+import { shanghaiDate, shiftDate, timeOfDayLabel } from './shanghai-time'
 
 export const PR_CONTEXT_BUILDER_VERSION = 'pr-context-v1'
 
@@ -116,7 +117,7 @@ export async function buildCompanionProfileContext(): Promise<CompanionProfileCo
     // 画像里的比赛倒计时是投影那一刻的快照,过几天就不准;比赛目标另有实时来源,这里去掉。
     activeGoals: await Promise.all(
       parseStringArray(profile.activeGoalsJson)
-        .filter(goal => !/（(还有 \d+ 天|已结束)/.test(goal))
+        .filter(goal => !/（(还有 \d+ 天|(\d+ 天前)?已结束)/.test(goal))
         .map(goal => annotatePassedDates(goal)),
     ),
     trainingPreferences: parseStringArray(profile.trainingPreferencesJson),
@@ -243,7 +244,7 @@ export async function buildPrContext(activityId: string): Promise<PrContext | nu
       listSubjectiveFeedbackForActivity(activityId, 5),
       listContextMemories(8),
       getRaceGoalContext(3),
-      getHealthWindow(shanghaiDate(new Date(activity.summary.startTime)), 7),
+      getRecoveryWindow(shanghaiDate(new Date(activity.summary.startTime)), 7),
       retrieveKnowledge(knowledgeQuery, 3),
       buildCompanionProfileContext(),
     ])
@@ -312,12 +313,16 @@ export {
 } from './activity-query'
 export type { RecentActivityContext } from './activity-query'
 
+/** 太少的话,模型看不到比赛之后又跑过几次,会把先后说错。 */
+const DAILY_ACTIVITY_LIMIT = 8
 export const PR_DAILY_BUILDER_VERSION = 'pr-daily-v1'
 
 export interface DailyContext {
   date: string
   todayHealth: HealthDailyMetricContext | null
   recentHealth: HealthDailyMetricContext[]
+  /** 截至当天的最近几次运动,新的在前。 */
+  recentActivities: RecentActivityContext[]
   companionProfile: CompanionProfileContext
   memoryItems: MemoryContext[]
   raceGoals: RaceGoalContext[]
@@ -335,8 +340,9 @@ export interface DailyContext {
  * Assembles recent recovery data + companion profile + active memories + race goals.
  */
 export async function buildDailyContext(date: string): Promise<DailyContext> {
-  const [recentHealth, companionProfile, memoryItems, raceGoals] = await Promise.all([
+  const [recentHealth, recentActivities, companionProfile, memoryItems, raceGoals] = await Promise.all([
     getHealthWindow(date, 14),
+    queryActivityContext({ before: shiftDate(date, 1), limit: DAILY_ACTIVITY_LIMIT }),
     buildCompanionProfileContext(),
     listContextMemories(8),
     getRaceGoalContext(3),
@@ -345,6 +351,7 @@ export async function buildDailyContext(date: string): Promise<DailyContext> {
   const todayHealth = recentHealth.find(item => item.date === date) ?? null
   const memoryVersion = memoryItems.reduce((max, item) => Math.max(max, item.version), 0)
 
+  // Reason: 运动记录不进哈希。它随时会同步进来,进了哈希,同一天的反思就会被反复重写。
   const inputHash = hashPrInput({
     date,
     todayHealth,
@@ -359,6 +366,7 @@ export async function buildDailyContext(date: string): Promise<DailyContext> {
     date,
     todayHealth,
     recentHealth,
+    recentActivities,
     companionProfile,
     memoryItems,
     raceGoals,

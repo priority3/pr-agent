@@ -138,6 +138,20 @@ export function hasHealthReading(metric: HealthDailyMetricContext): boolean {
 }
 
 /**
+ * 有没有能谈「恢复」的读数(睡眠 / HRV / 静息心率,都要戴表才有)。
+ * Reason: 步数手机自己就能记。只有步数时若也算「有恢复数据」,复盘会写出「状态 unknown、睡眠未知」,
+ * 编造恢复状态的检查也会失效。
+ */
+export function hasRecoveryReading(metric: HealthDailyMetricContext): boolean {
+  return metric.sleepMinutes != null || metric.hrv != null || metric.restingHr != null
+}
+
+/** 同 getHealthWindow,但只要能谈恢复的记录;复盘和周总结用它。 */
+export async function getRecoveryWindow(endDate: string, days: number): Promise<HealthDailyMetricContext[]> {
+  return (await getHealthWindow(endDate, days)).filter(hasRecoveryReading)
+}
+
+/**
  * 截至某天(含)往前 N 天内、确有读数的记录,新的在前。
  * Reason: 「最近 N 条」在上报中断后会一直返回几个月前的数据,拿去当近况讲就是错的;
  * 要讲给用户听的地方都按日期窗口取。

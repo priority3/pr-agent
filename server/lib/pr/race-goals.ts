@@ -56,7 +56,9 @@ const POST_RACE_DAYS = 21
 export function raceGoalSummary(goal: RaceGoalContext): string {
   if (goal.daysUntilRace < 0) {
     // 赛后恢复只持续几周,再久就只是一场跑完的比赛
-    return goal.daysUntilRace >= -POST_RACE_DAYS ? `${goal.name}（已结束 · 赛后恢复）` : `${goal.name}（已结束）`
+    // 带上几天前:不写的话,模型会自己编「跑完那场之后就没再跑过」
+    const ended = `${-goal.daysUntilRace} 天前已结束`
+    return goal.daysUntilRace >= -POST_RACE_DAYS ? `${goal.name}（${ended} · 赛后恢复）` : `${goal.name}（${ended}）`
   }
   return `${goal.name}（还有 ${goal.daysUntilRace} 天 · ${goal.phaseLabel}）`
 }

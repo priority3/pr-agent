@@ -1,51 +1,38 @@
 import { and, eq } from 'drizzle-orm'
 
 import { getActivitiesDb } from '@/lib/db/client'
-import {
-  activityReviews,
-  agentRuns,
-  agentStateSnapshots,
-} from '@/lib/db/schema'
+import { activityReviews, agentRuns } from '@/lib/db/schema'
 import { generateId } from '@/lib/utils'
 import { writeSnapshot } from './chat-background'
 
 import { buildDailyContext, PR_DAILY_BUILDER_VERSION } from './context'
-import { getLatestHealthDailyMetrics } from './health'
-import { callPrModel } from './model'
+import { generateBackgroundText } from './generate-text'
 import {
   PR_DAILY_PROMPT_VERSION,
   buildDailyReviewSystemPrompt,
   buildDailyReviewUserPrompt,
   buildRuleBasedDailyReview,
 } from './prompts'
+import { shanghaiDate } from './shanghai-time'
 
 function serialize(value: unknown) {
   return JSON.stringify(value)
 }
 
-/** Today's date as YYYY-MM-DD in Asia/Shanghai (matches how health data is keyed). */
-function todayShanghai(): string {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date())
-}
-
 /**
- * Generate the daily recovery reflection (AI, health-driven).
- * Append-only: a regenerate supersedes the previous current review.
+ * 每日晨间反思(健康数据驱动)。重新生成会取代当天的旧版本,历史保留。
+ *
+ * 那天没有任何身体数据就不写。Reason: 反思聊的就是「昨晚睡得怎样、今天什么状态」,
+ * 没有数据还硬写只能拿旧数据顶替 —— 健康上报断了之后,线上连续三个月的反思都绑在
+ * 9 月 2 日那条空记录上。
  */
 export async function generateDailyReview(options: {
   date?: string
   force?: boolean
 } = {}) {
   const db = await getActivitiesDb()
-  // Reason: bind the reflection to the day the health data actually describes, not
-  // the server's wall-clock "today". When triggered event-driven (on health upload)
-  // the caller passes that record's date; for manual/fallback runs we fall back to
-  // the most recent health record so we never label yesterday's data as "today".
-  let subjectId = options.date
-  if (!subjectId) {
-    const [latest] = await getLatestHealthDailyMetrics(1)
-    subjectId = latest?.date ?? todayShanghai()
-  }
+  // 健康上报触发时由调用方传入那条记录的日期;定时兜底/手动不传,就是今天。
+  const subjectId = options.date ?? shanghaiDate()
   const context = await buildDailyContext(subjectId)
   const inputHash = context.stateSnapshot.inputHash
 
@@ -62,18 +49,27 @@ export async function generateDailyReview(options: {
     )
     .limit(1)
 
-  if (currentRows[0] && !options.force && currentRows[0].inputHash === inputHash) {
-    return { reviewId: currentRows[0].id, generated: false, subjectId }
+  if (!context.todayHealth) {
+    return { reviewId: currentRows[0]?.id ?? null, generated: false, subjectId, skipped: 'no_health_data' as const }
+  }
+
+  const existing = currentRows[0]
+  // 模板只是模型不可用时的占位:数据没变也再试一次(上报时失败,正午兜底补写)。
+  const isTemplate = existing?.model.startsWith('rule-based') ?? false
+  const sameInput = existing?.inputHash === inputHash || existing?.inputHash.startsWith(`${inputHash}:regenerated:`)
+  if (existing && !options.force && !isTemplate && sameInput) {
+    return { reviewId: existing.id, generated: false, subjectId }
   }
 
   const runId = generateId('run')
-  const runInputHash = options.force ? `${inputHash}:regenerated:${Date.now().toString(36)}` : inputHash
+  // 复盘表和运行表都对输入哈希有唯一约束,补写时输入没变,必须带后缀
+  const runInputHash = options.force || isTemplate ? `${inputHash}:regenerated:${Date.now().toString(36)}` : inputHash
   await db
     .insert(agentRuns)
     .values({
       id: runId,
       idempotencyKey: `daily_review:recovery_day:${subjectId}:${runInputHash}`,
-      trigger: 'weekly_review',
+      trigger: 'daily_review',
       subjectType: 'recovery_day',
       subjectId,
       status: 'running',
@@ -91,28 +87,43 @@ export async function generateDailyReview(options: {
     let content: string
     let model = 'rule-based-daily-v1'
     let provider = 'local-rule'
+    let fallbackReason: string | null = null
     try {
-      const generated = await callPrModel(
-        buildDailyReviewSystemPrompt(),
-        buildDailyReviewUserPrompt(context),
-        { maxTokens: 2000, eventContext: { sessionId: `recovery_day:${subjectId}`, runId } },
-      )
-      const trimmed = generated.content.trim()
-      // Low floor on purpose: a genuine companion reply can be a single short line
-      // ("睡够了，今天可以放开跑"). Only reject near-empty output to the rule fallback.
-      if (trimmed.length >= 12) {
-        content = trimmed
-        model = generated.model
-        provider = generated.provider
-      } else {
-        content = buildRuleBasedDailyReview(context)
-      }
+      const generated = await generateBackgroundText({
+        system: buildDailyReviewSystemPrompt(),
+        user: buildDailyReviewUserPrompt(context),
+        eventContext: { sessionId: `recovery_day:${subjectId}`, runId },
+        // 门槛刻意放低:朋友随口一句「睡够了，今天可以放开跑」就是合格的反思,只拦近乎空白的。
+        validate: text => {
+          if (text.length < 12) throw new Error(`正文过短(${text.length} 字)`)
+        },
+      })
+      content = generated.content
+      model = generated.model
+      provider = generated.provider
     } catch (aiError) {
-      console.warn('[daily-review] AI 生成失败，回退规则模板:', (aiError as Error).message)
+      fallbackReason = (aiError as Error).message
+      console.warn('[daily-review] AI 生成失败，回退规则模板:', fallbackReason)
       content = buildRuleBasedDailyReview(context)
     }
 
-    await writeSnapshot(runId, 'draft_response', { provider, model, contentLength: content.length })
+    await writeSnapshot(runId, 'draft_response', { provider, model, contentLength: content.length, fallbackReason })
+
+    // 模型不可用且当天已有一版:保留原来的,不拿模板去顶。
+    if (fallbackReason && existing) {
+      await db
+        .update(agentRuns)
+        .set({
+          status: 'failed',
+          errorCode: 'review_model_unavailable',
+          errorMessage: fallbackReason,
+          lastStep: 'draft_response',
+          completedAt: new Date(),
+          updatedAt: new Date(),
+        })
+        .where(eq(agentRuns.id, runId))
+      return { reviewId: existing.id, generated: false, subjectId }
+    }
 
     const reviewId = generateId('review')
     for (const row of currentRows) {
@@ -145,6 +156,8 @@ export async function generateDailyReview(options: {
       .set({
         status: 'succeeded',
         model,
+        errorCode: fallbackReason ? 'rule_based_fallback' : null,
+        errorMessage: fallbackReason,
         lastStep: 'persist_output',
         completedAt: new Date(),
         updatedAt: new Date(),

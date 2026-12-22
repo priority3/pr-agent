@@ -86,6 +86,8 @@ export interface PrModelCallOptions {
    * 指定但对应密钥未配置时抛错，交给调用方换下一个 provider，不会静默落到另一个通道。
    */
   preferProvider?: 'claude' | 'openai-compatible'
+  /** 空响应时抛错。对话保持默认(返回可读兜底文案);生成后要落库的调用应打开。 */
+  failOnEmpty?: boolean
   /**
    * 事件上下文：宿主按轮注入 sessionId / runId / tenantId，
    * pi 自己不持有租户概念。缺省时事件流落到 'model-calls' 会话，
@@ -148,6 +150,7 @@ export async function callPrModel(
     maxToolRounds: opts.maxToolRounds ?? 3,
     onToolCall: opts.onToolCall,
     onStream: opts.onStream ? evt => mapStream(evt, opts.onStream!) : undefined,
+    failOnEmpty: opts.failOnEmpty,
     eventContext: opts.eventContext,
   }
 

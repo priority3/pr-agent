@@ -95,6 +95,8 @@ export interface PiCall {
   maxToolRounds: number
   onToolCall?: (name: string, input: unknown, result: string) => void
   onStream?: (evt: PiStreamEvent) => void
+  /** 空响应时抛错而不是返回道歉文案。落库类调用必须开,否则道歉会被当成正文存下来。 */
+  failOnEmpty?: boolean
   eventContext?: PiEventContext
 }
 
@@ -199,12 +201,26 @@ export function resolveGateway(
   throw new Error('未配置任何 AI 服务（ANTHROPIC_API_KEY / OPENAI_API_KEY）')
 }
 
+/**
+ * Chat Completions 网关用自己的 provider id。
+ * Reason: pi 内置的 `openai` provider 固定走 Responses API,会无视 model.api ——
+ * 配成 chat 的第三方网关实际收到的是 /responses,只支持 Chat 的网关会全部失败。
+ */
+const CHAT_GATEWAY_PROVIDER = 'openai-chat-gateway'
+
+function piProviderId(gateway: PiGateway): string {
+  if (gateway.provider === 'claude') return 'anthropic'
+  return gateway.api === 'openai-completions' ? CHAT_GATEWAY_PROVIDER : 'openai'
+}
+
 function buildModel(gateway: PiGateway, maxTokens: number, seesImages: boolean): Model<string> {
+  // 第三方网关普遍只认 max_tokens,也不认 OpenAI 私有的 store / developer 角色;官方地址交给 pi 自己判断。
+  const thirdPartyChat = gateway.api === 'openai-completions' && !/(^|\.)openai\.com$/.test(new URL(gateway.baseUrl).hostname)
   return {
     id: gateway.modelId,
     name: gateway.modelId,
     api: gateway.api,
-    provider: gateway.provider === 'claude' ? 'anthropic' : 'openai',
+    provider: piProviderId(gateway),
     baseUrl: gateway.baseUrl,
     reasoning: false,
     input: seesImages ? ['text', 'image'] : ['text'],
@@ -212,6 +228,9 @@ function buildModel(gateway: PiGateway, maxTokens: number, seesImages: boolean):
     contextWindow: 200_000,
     maxTokens,
     ...(gateway.headers ? { headers: gateway.headers } : {}),
+    ...(thirdPartyChat
+      ? { compat: { maxTokensField: 'max_tokens', supportsStore: false, supportsDeveloperRole: false } }
+      : {}),
   } as Model<string>
 }
 
@@ -229,6 +248,16 @@ function textOf(content: unknown): string {
     .filter((block): block is TextBlock => Boolean(block) && (block as TextBlock).type === 'text')
     .map(block => block.text)
     .join('')
+}
+
+/**
+ * 取模型自己说的话;用户消息、工具结果一律返回空。
+ * Reason: pi 的事件和 session.messages 里也混着刚发出去的 user 消息和工具结果。不按角色过滤,
+ * 模型空响应时「最后一段非空文本」就是提示词原文 —— 会被当成回答落库、显示给用户。
+ */
+function assistantTextOf(message: unknown): string {
+  const typed = message as { role?: string; content?: unknown } | undefined
+  return typed?.role === 'assistant' ? textOf(typed.content).trim() : ''
 }
 
 /** 把宿主交给 pi 的全部内容序列化成「模型可见」文本，供注入审计闸校验。 */
@@ -294,7 +323,19 @@ async function buildSession(
     refreshOnCreate: false,
   })
   // 注入的 runtime（评测用 faux provider）自带 credential，不要再覆盖。
-  if (!runtimeOverride) await modelRuntime.setRuntimeApiKey(model.provider, gateway.apiKey)
+  if (!runtimeOverride) {
+    if (model.provider === CHAT_GATEWAY_PROVIDER) {
+      modelRuntime.registerProvider(CHAT_GATEWAY_PROVIDER, {
+        api: model.api,
+        baseUrl: gateway.baseUrl,
+        // 占位:pi 注册时要求非空。真正的密钥走下面的 setRuntimeApiKey,
+        // 不放这里是因为 pi 会解析配置值里的 `$变量` / `!命令` 写法。
+        apiKey: 'set-at-runtime',
+        models: [model],
+      } as never)
+    }
+    await modelRuntime.setRuntimeApiKey(model.provider, gateway.apiKey)
+  }
   // 自动压缩/重试全关：pr-agent 的上下文由宿主装配轮次控制，降级链由宿主层包
   const settingsManager = SettingsManager.inMemory({
     compaction: { enabled: false, reserveTokens: 0, keepRecentTokens: 1 },
@@ -520,14 +561,14 @@ export async function runPiLoop(
       return
     }
     if (event.type === 'message_end') {
-      const text = textOf((event.message as { content?: unknown } | undefined)?.content)
-      if (text.trim()) interimText = text.trim()
+      const text = assistantTextOf(event.message)
+      if (text) interimText = text
       return
     }
     if (event.type === 'agent_end') {
       for (const message of event.messages) {
-        const candidate = textOf((message as { content?: unknown } | undefined)?.content)
-        if (candidate.trim()) finalText = candidate.trim()
+        const candidate = assistantTextOf(message)
+        if (candidate) finalText = candidate
         const err = (message as { errorMessage?: string } | undefined)?.errorMessage
         if (err) modelError = err
       }
@@ -545,13 +586,14 @@ export async function runPiLoop(
 
     // prompt 之后新增的消息里取最终正文（避免把预填历史算进去）
     for (const message of session.messages.slice(bundle.beforeCount)) {
-      const candidate = textOf((message as { content?: unknown } | undefined)?.content)
-      if (candidate.trim()) finalText = candidate.trim()
+      const candidate = assistantTextOf(message)
+      if (candidate) finalText = candidate
     }
 
     if (modelError) throw new Error(`[pi-runner] 模型返回错误: ${modelError}`)
 
     const answer = finalText || interimText
+    if (!answer && call.failOnEmpty) throw new Error('[pi-runner] 模型返回空内容')
     if (!answer) console.warn('[pi-runner] 空响应，返回兜底文案 (model=%s)', model.id)
 
     const content = answer || EMPTY_REPLY_FALLBACK

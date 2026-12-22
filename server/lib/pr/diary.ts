@@ -1,14 +1,16 @@
-import { desc, eq, gte } from 'drizzle-orm'
+import { and, desc, eq, gte, notLike } from 'drizzle-orm'
 
 import { getActivitiesDb } from '@/lib/db/client'
-import { agentRuns, agentStateSnapshots, friendDiaryEntries } from '@/lib/db/schema'
+import { agentRuns, friendDiaryEntries } from '@/lib/db/schema'
 import { generateId } from '@/lib/utils'
 import { writeSnapshot } from './chat-background'
 
 import { buildDailyContext, getRecentActivityContext, PR_DAILY_BUILDER_VERSION } from './context'
 import { applyMemoryPatch, type MemoryItemType, type MemoryPatch } from './memory'
-import { callPrModel, parseModelJson } from './model'
+import { generateBackgroundText } from './generate-text'
+import { parseModelJson } from './model'
 import { buildFriendDiarySystemPrompt, buildFriendDiaryUserPrompt } from './prompts'
+import { shanghaiDate } from './shanghai-time'
 
 const DIARY_MEMORY_TYPES = new Set<MemoryItemType>([
   'preference',
@@ -23,8 +25,15 @@ function serialize(value: unknown) {
   return JSON.stringify(value)
 }
 
-function todayShanghai(): string {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date())
+/** 解析并校验模型输出;没有日记正文即视为失败(由生成入口重试)。 */
+function parseDiary(content: string) {
+  const parsed = parseModelJson(content) as { diary?: unknown; observations?: unknown; memories?: unknown }
+  const diary = typeof parsed?.diary === 'string' ? parsed.diary.trim() : ''
+  if (!diary) throw new Error('日记生成为空')
+  const observations = Array.isArray(parsed.observations)
+    ? parsed.observations.filter(item => typeof item === 'string').slice(0, 5)
+    : []
+  return { diary, observations, memories: parsed.memories }
 }
 
 function clampConfidence(value: number) {
@@ -72,15 +81,21 @@ export async function generateFriendDiary(
   const periodDays = options.periodDays ?? 7
   const end = new Date()
   const start = new Date(end.getTime() - periodDays * 86_400_000)
-  const endDate = todayShanghai()
-  const periodLabel = `${new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(start)}~${endDate}`
+  const endDate = shanghaiDate()
+  const periodLabel = `${shanghaiDate(start)}~${endDate}`
 
   // 幂等:同一天已生成过本期日记则跳过(除非 force)。
+  // Reason: 只认模型写的。周总结曾在日记之前往同一张表写一条模板,把真正的日记每周都挡掉。
   if (!options.force) {
     const existing = await db
       .select()
       .from(friendDiaryEntries)
-      .where(gte(friendDiaryEntries.periodEnd, new Date(end.getTime() - 12 * 3_600_000)))
+      .where(
+        and(
+          gte(friendDiaryEntries.periodEnd, new Date(end.getTime() - 12 * 3_600_000)),
+          notLike(friendDiaryEntries.model, 'rule-based%'),
+        ),
+      )
       .orderBy(desc(friendDiaryEntries.periodEnd))
       .limit(1)
     if (existing[0]) {
@@ -118,23 +133,14 @@ export async function generateFriendDiary(
   })
 
   try {
-    const generated = await callPrModel(
-      buildFriendDiarySystemPrompt(),
-      buildFriendDiaryUserPrompt({ periodLabel, daily, activities }),
-      { maxTokens: 2000, eventContext: { sessionId: `diary_period:${periodLabel}`, runId } },
-    )
-    const parsed = parseModelJson(generated.content) as {
-      diary?: unknown
-      observations?: unknown
-      memories?: unknown
-    }
-    const diaryText = typeof parsed?.diary === 'string' ? parsed.diary.trim() : ''
-    if (!diaryText) throw new Error('日记生成为空')
-    const observations = Array.isArray(parsed?.observations)
-      ? (parsed.observations as unknown[]).filter(o => typeof o === 'string').slice(0, 5)
-      : []
-
-    const patches = toMemoryPatches(parsed?.memories, periodLabel)
+    const generated = await generateBackgroundText({
+      system: buildFriendDiarySystemPrompt(),
+      user: buildFriendDiaryUserPrompt({ periodLabel, daily, activities }),
+      eventContext: { sessionId: `diary_period:${periodLabel}`, runId },
+      validate: parseDiary,
+    })
+    const { diary: diaryText, observations, memories } = parseDiary(generated.content)
+    const patches = toMemoryPatches(memories, periodLabel)
 
     await writeSnapshot(runId, 'draft_response', {
       provider: generated.provider,

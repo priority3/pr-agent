@@ -50,9 +50,14 @@ export function racePhase(daysUntilRace: number): RacePhase {
   return 'base'
 }
 
+const POST_RACE_DAYS = 21
+
 /** 统一的比赛目标一行摘要:名称（还有 N 天 · 周期），供画像/反思/日记/对话复用。 */
 export function raceGoalSummary(goal: RaceGoalContext): string {
-  if (goal.daysUntilRace < 0) return `${goal.name}（已结束 · 赛后恢复）`
+  if (goal.daysUntilRace < 0) {
+    // 赛后恢复只持续几周,再久就只是一场跑完的比赛
+    return goal.daysUntilRace >= -POST_RACE_DAYS ? `${goal.name}（已结束 · 赛后恢复）` : `${goal.name}（已结束）`
+  }
   return `${goal.name}（还有 ${goal.daysUntilRace} 天 · ${goal.phaseLabel}）`
 }
 
@@ -144,7 +149,13 @@ export async function deleteRaceGoal(id: string) {
 }
 
 export async function listRaceGoals(statuses: string[] = ['active']) {
-  if (isAdminDataConfigured() && statuses.length === 1 && statuses[0] === 'active') return adminListRaceGoals()
+  if (isAdminDataConfigured() && statuses.length === 1 && statuses[0] === 'active') {
+    // 宿主接口只给日期,阶段在这里按天数补上(接口侧填的是固定的「基础期」)
+    return (await adminListRaceGoals()).map(goal => {
+      const phase = racePhase(goal.daysUntilRace)
+      return { ...goal, phase, phaseLabel: PHASE_LABEL[phase] }
+    })
+  }
   const db = await getActivitiesDb()
   const rows = await db
     .select()
@@ -155,13 +166,14 @@ export async function listRaceGoals(statuses: string[] = ['active']) {
 }
 
 export async function getRaceGoalContext(limit = 3): Promise<RaceGoalContext[]> {
-  if (isAdminDataConfigured()) return (await adminListRaceGoals()).slice(0, limit)
-  const db = await getActivitiesDb()
-  const rows = await db
-    .select()
-    .from(raceGoals)
-    .where(eq(raceGoals.status, 'active'))
-    .orderBy(asc(raceGoals.raceDate))
-    .limit(limit)
-  return rows.map(toContext)
+  const goals = await listRaceGoals()
+  // Reason: 跑完的比赛不会自动改状态,只按日期升序取前几条的话,旧比赛会把将来的挤出去。
+  const upcoming = goals.filter(goal => goal.daysUntilRace >= 0).sort((a, b) => a.daysUntilRace - b.daysUntilRace)
+  const finished = goals.filter(goal => goal.daysUntilRace < 0).sort((a, b) => b.daysUntilRace - a.daysUntilRace)
+  return [...upcoming, ...finished].slice(0, limit)
+}
+
+/** 最近一场还没到的比赛;都跑完了则没有。 */
+export function nextRaceGoal(goals: RaceGoalContext[]): RaceGoalContext | undefined {
+  return goals.find(goal => goal.daysUntilRace >= 0)
 }

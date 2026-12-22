@@ -1,7 +1,8 @@
-import { and, desc, eq, inArray } from 'drizzle-orm'
+import { and, desc, eq, gte, inArray, or } from 'drizzle-orm'
 
 import { getActivitiesDb } from '@/lib/db/client'
 import {
+  activities,
   activityReviews,
   agentRuns,
   reviewAnnotations,
@@ -9,7 +10,7 @@ import {
 import { getRuntimeSettings } from '@/lib/config'
 import { generateId } from '@/lib/utils'
 import { writeSnapshot } from './chat-background'
-import { callPrModel } from './model'
+import { generateBackgroundText } from './generate-text'
 
 import { buildPrContext, PR_CONTEXT_BUILDER_VERSION, type PrContext } from './context'
 import { evaluateActivityReview } from './evaluator'
@@ -46,6 +47,8 @@ interface AiTextResult {
   content: string
   model: string
   provider: string
+  /** 用了规则模板时的原因;模型正常产出则没有。 */
+  fallbackReason?: string
 }
 
 function toIsoDate(value: Date | string | number) {
@@ -72,7 +75,8 @@ function serialize(value: unknown) {
 
 /**
  * 复盘文本生成：与对话共用 callPrModel（pi 唯一 loop），不再自建 Anthropic / OpenAI 客户端。
- * PR_REVIEW_PROVIDER 指定优先通道，失败才换另一个；两者都不可用才回落规则模板。
+ * PR_REVIEW_PROVIDER 指定优先通道，失败才换另一个；重试后仍不可用才回落规则模板，
+ * 并把失败原因随结果带出去落库（fallbackReason）。
  * eventContext 让这次模型调用落到 `activity:<id>` 会话的 append-only 事件流。
  */
 async function generateReviewText(
@@ -80,33 +84,40 @@ async function generateReviewText(
   eventContext: { sessionId: string; runId: string },
 ): Promise<AiTextResult> {
   const settings = await getRuntimeSettings({ force: true })
-  const preferred: Array<'claude' | 'openai-compatible'> =
-    settings.PR_REVIEW_PROVIDER === 'openai'
-      ? ['openai-compatible', 'claude']
-      : ['claude', 'openai-compatible']
-  const system = buildPrActivityReviewSystemPrompt()
-  const user = buildPrActivityReviewUserPrompt(context)
-
-  let lastError: Error | null = null
-  for (const preferProvider of preferred) {
-    try {
-      const result = await callPrModel(system, user, {
-        maxTokens: 900,
-        preferProvider,
-        eventContext,
-      })
-      return { content: result.content, model: result.model, provider: result.provider }
-    } catch (error) {
-      lastError = error instanceof Error ? error : new Error(String(error))
-    }
+  try {
+    return await generateBackgroundText({
+      system: buildPrActivityReviewSystemPrompt(),
+      user: buildPrActivityReviewUserPrompt(context),
+      providers:
+        settings.PR_REVIEW_PROVIDER === 'openai'
+          ? ['openai-compatible', 'claude']
+          : ['claude', 'openai-compatible'],
+      eventContext,
+      // 评审不过按一次失败处理,让模型重写;几次都不过才用模板
+      validate: content => {
+        const { passed, warnings } = evaluateActivityReview(content, context)
+        if (!passed) throw new Error(`评审未通过：${warnings.join('、')}`)
+      },
+    })
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error)
+    console.warn('[PR] AI generation unavailable, using rule-based review:', reason)
+    return ruleBasedReview(context, reason)
   }
+}
 
-  console.warn('[PR] AI generation unavailable, using rule-based review:', lastError?.message)
+function ruleBasedReview(context: PrContext, fallbackReason: string): AiTextResult {
   return {
     content: buildRuleBasedPrReview(context),
     model: 'rule-based-v1',
     provider: 'local-rule',
+    fallbackReason,
   }
+}
+
+/** 规则模板写的复盘(模型不可用时的占位),之后应由模型补写。 */
+export function isTemplateReview(review: { model: string }): boolean {
+  return review.model.startsWith('rule-based')
 }
 
 export async function getCurrentPrReview(activityId: string): Promise<PrReviewSummary | null> {
@@ -168,6 +179,8 @@ export async function generatePrReviewForActivity(
   if (
     currentRows[0] &&
     !options.force &&
+    // 模板只是占位:数据没变也值得再试一次模型
+    !isTemplateReview(currentRows[0]) &&
     (currentRows[0].inputHash === baseInputHash ||
       currentRows[0].inputHash.startsWith(`${baseInputHash}:regenerated:`))
   ) {
@@ -175,7 +188,9 @@ export async function generatePrReviewForActivity(
   }
 
   const runId = generateId('run')
-  const inputHash = options.force
+  // Reason: 补写模板时输入没变,而复盘表和运行表都对输入哈希有唯一约束,必须像手动重生成一样带后缀。
+  const isRetry = Boolean(currentRows[0] && isTemplateReview(currentRows[0]))
+  const inputHash = options.force || isRetry
     ? `${baseInputHash}:regenerated:${Date.now().toString(36)}`
     : baseInputHash
   const idempotencyKey = `${options.trigger ?? 'manual_review'}:activity:${activityId}:${inputHash}`
@@ -218,27 +233,36 @@ export async function generatePrReviewForActivity(
   })
 
   try {
-    let generated = await generateReviewText(context, { sessionId: `activity:${activityId}`, runId })
+    const generated = await generateReviewText(context, { sessionId: `activity:${activityId}`, runId })
     const evaluation = evaluateActivityReview(generated.content, context)
-    if (!evaluation.passed) {
-      await writeSnapshot(runId, 'evaluate_response', {
-        passed: false,
-        warnings: evaluation.warnings,
-        fallback: 'rule-based-v1',
-      })
-      generated = {
-        content: buildRuleBasedPrReview(context),
-        model: 'rule-based-v1',
-        provider: 'local-rule',
-      }
-    } else {
-      await writeSnapshot(runId, 'evaluate_response', { passed: true, warnings: [] })
-    }
+    await writeSnapshot(runId, 'evaluate_response', {
+      passed: evaluation.passed,
+      warnings: evaluation.warnings,
+      fallback: generated.fallbackReason ? 'rule-based-v1' : null,
+    })
     await writeSnapshot(runId, 'draft_response', {
       provider: generated.provider,
       model: generated.model,
       contentLength: generated.content.length,
+      fallbackReason: generated.fallbackReason ?? null,
     })
+
+    // Reason: 模型不可用时保留已有版本 —— 不能拿模板顶掉写好的复盘,也没必要用新模板换旧模板。
+    const existing = currentRows[0]
+    if (generated.fallbackReason && existing) {
+      await db
+        .update(agentRuns)
+        .set({
+          status: 'failed',
+          errorCode: 'review_model_unavailable',
+          errorMessage: generated.fallbackReason,
+          lastStep: 'draft_response',
+          completedAt: new Date(),
+          updatedAt: new Date(),
+        })
+        .where(eq(agentRuns.id, runId))
+      return toReviewSummary(existing)
+    }
 
     const memoryPatches = buildMemoryPatchesFromHabitSignals({
       runId,
@@ -311,7 +335,7 @@ export async function generatePrReviewForActivity(
       dimensions: {
         provider: generated.provider,
         model: generated.model,
-        fallbackUsed: !evaluation.passed,
+        fallbackUsed: Boolean(generated.fallbackReason),
         warningTypes: evaluation.warnings,
         habitSignalCount: context.trainingHabitSignals.length,
         memoryPatchCount: memoryPatches.length,
@@ -323,6 +347,9 @@ export async function generatePrReviewForActivity(
       .set({
         status: 'succeeded',
         model: generated.model,
+        // 成功落库但用的是模板:原因留在运行记录里,不用再去翻容器日志
+        errorCode: generated.fallbackReason ? 'rule_based_fallback' : null,
+        errorMessage: generated.fallbackReason ?? null,
         lastStep: 'persist_output',
         completedAt: new Date(),
         updatedAt: new Date(),
@@ -378,4 +405,34 @@ export async function generatePrReviewsForActivities(
   }
 
   return { generated, skipped, failed }
+}
+
+/**
+ * 补写最近活动缺失的、或因模型不可用而停在模板的复盘。
+ *
+ * Reason: 同步接口只尝试几秒就得返回,网关故障稍长就会留下模板;宿主也一直假定
+ * 「漏掉的由 pr-agent 定时兜底」,但此前并没有这个任务。只看近几天、每次限量,
+ * 避免模型恢复后一次性重写大量历史复盘。
+ */
+export async function catchUpPrReviews(options: { days?: number; limit?: number } = {}) {
+  const db = await getActivitiesDb()
+  const since = new Date(Date.now() - (options.days ?? 7) * 86_400_000)
+  const rows = await db
+    .select({ id: activities.id, model: activityReviews.model })
+    .from(activities)
+    .leftJoin(
+      activityReviews,
+      and(
+        eq(activityReviews.subjectId, activities.id),
+        eq(activityReviews.kind, 'pr_activity_review'),
+        eq(activityReviews.isCurrent, true),
+      ),
+    )
+    // 手表常隔几天才同步,按入库时间也算「最近」
+    .where(or(gte(activities.startTime, since), gte(activities.createdAt, since)))
+    .orderBy(desc(activities.startTime))
+  const pending = rows.filter(row => !row.model || isTemplateReview({ model: row.model }))
+  const ids = Array.from(new Set(pending.map(row => row.id)))
+  const result = await generatePrReviewsForActivities(ids.slice(0, options.limit ?? 3))
+  return { pending: ids.length, ...result }
 }

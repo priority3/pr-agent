@@ -81,4 +81,6 @@ await recoverSyncWatches().catch(err =>
 const port = Number(process.env.PORT ?? 3030)
 console.log(`[server] pr-agent listening on :${port}`)
 
-export default { port, fetch: app.fetch }
+// Reason: Bun 默认 10 秒没有数据往来就断开连接,而模型写一篇复盘常要 8~20 秒(失败还会重试)——
+// 不调大的话,宿主同步后批量生成、面板上「重新生成」都会先收到断连,复盘其实还在后台写。
+export default { port, fetch: app.fetch, idleTimeout: 120 }

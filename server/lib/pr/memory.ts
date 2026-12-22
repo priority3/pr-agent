@@ -13,6 +13,7 @@ import {
 } from './prompts'
 import { getRaceGoalContext, raceGoalSummary } from './race-goals'
 import type { TrainingHabitSignal } from './context'
+import { annotateGoalMemories } from './passed-dates'
 
 // 一条记忆晋升为 active 需要的独立证据条数(否则默认 candidate,只靠确认或多证据晋升)。
 const EVIDENCE_PROMOTION_THRESHOLD = 3
@@ -498,7 +499,8 @@ export async function listContextMemories(limit = 8) {
     .orderBy(desc(memoryItems.lastSeenAt))
     .limit(limit)
 
-  return rows.map(rowToMemory)
+  // 复盘/反思/日记/对话都从这里取记忆:过期目标在这一处标注,不必每个提示词各自处理。
+  return annotateGoalMemories(rows.map(rowToMemory))
 }
 
 /** 中文友好的轻量词法相关度:查询的 2-gram 子串在内容里命中的比例(无需分词/依赖)。 */

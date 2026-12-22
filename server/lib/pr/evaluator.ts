@@ -165,14 +165,18 @@ export function evaluateActivityReview(content: string, context: PrContext): Eva
   const warnings: string[] = []
   const summary = context.activity.summary
   const concreteSignals = [
-    summary.distanceKm.toFixed(2),
     summary.averageHeartRate == null ? null : String(summary.averageHeartRate),
     summary.maxHeartRate == null ? null : String(summary.maxHeartRate),
-    context.activity.pace.fastestKm == null ? null : `第 ${context.activity.pace.fastestKm}`,
+    context.activity.pace.fastestKm == null ? null : `第 ${context.activity.pace.fastestKm} 公里`,
     context.activity.moments[0]?.label ?? null,
   ].filter(Boolean) as string[]
+  // 距离按人的写法认:10.00 / 10.0 / 10 公里都算引用了,不强求两位小数
+  const distances = [summary.distanceKm.toFixed(2), summary.distanceKm.toFixed(1), String(summary.distanceKm)]
+  const mentionsDistance = new RegExp(`(?<![\\d.])(?:${distances.join('|').replaceAll('.', '\\.')})\\s*(?:km|公里)`, 'i').test(content)
+  // 「第8公里」和「第 8 公里」等价
+  const compact = content.replace(/\s+/g, '')
 
-  if (!concreteSignals.some(signal => content.includes(signal))) {
+  if (!mentionsDistance && !concreteSignals.some(signal => compact.includes(signal.replace(/\s+/g, '')))) {
     warnings.push('missing_activity_fact_reference')
   }
 

@@ -96,7 +96,8 @@ curl -b /tmp/pr.cookie -X POST localhost:3030/api/pr/access/links \
 
 | Job | 默认 cron | 做什么 |
 |---|---|---|
-| `pr_daily_review` | `0 12 * * *` | 晨间反思兜底(正常由健康数据上报即时触发) |
+| `pr_daily_review` | `0 12 * * *` | 晨间反思兜底(正常由健康数据上报即时触发);当天没有身体数据则跳过 |
+| `review_catch_up` | `17 9,15,21 * * *` | 补写近 7 天缺失或停在模板的复盘(每次最多 3 条) |
 | `weekly_review` | `0 20 * * 0` | 周总结 |
 | `friend_diary` | `31 21 * * 0` | 老友日记 |
 | `memory_maintenance` | `33 3 * * *` | 记忆衰减 / 新鲜度维护 |

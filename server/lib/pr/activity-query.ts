@@ -10,14 +10,22 @@ import { and, desc, eq, gte, isNotNull, lt, sql, type SQL } from 'drizzle-orm'
 import { getActivitiesDb } from '@/lib/db/client'
 import { activities } from '@/lib/db/schema'
 
+import { shanghaiClock, shanghaiDate, timeOfDayLabel } from './shanghai-time'
+
 export interface RecentActivityContext {
+  id: string
   date: string
+  /** 开始时刻(上海时区),如「清晨 06:32」。 */
+  startedAt: string
+  /** 用户自己起的标题;同步源自动生成的(「户外跑步」「Night Run」)→ null。 */
+  title: string | null
   daysAgo: number
   type: string
   distanceKm: number
   durationMin: number
   paceText: string | null
   avgHeartRate: number | null
+  maxHeartRate: number | null
   /** 当次实测天气(活动同步时回填;缺失/坏数据 → null)。 */
   weather?: { temperature: number; description: string } | null
   /** 爬升(米);缺失 → null。 */
@@ -39,12 +47,15 @@ function formatPace(secPerKm: number | null): string | null {
 
 /** activities 行 → 上下文条目(只依赖摘要列,不碰 GPX 大字段)。 */
 type ActivitySummaryRow = {
+  id: string
+  title: string
   startTime: Date
   type: string
   distance: number
   duration: number
   averagePace: number | null
   averageHeartRate: number | null
+  maxHeartRate: number | null
   weatherData: string | null
   elevationGain: number | null
   routeHead: string | null
@@ -52,12 +63,15 @@ type ActivitySummaryRow = {
 }
 
 const ACTIVITY_SUMMARY_COLUMNS = {
+  id: activities.id,
+  title: activities.title,
   startTime: activities.startTime,
   type: activities.type,
   distance: activities.distance,
   duration: activities.duration,
   averagePace: activities.averagePace,
   averageHeartRate: activities.averageHeartRate,
+  maxHeartRate: activities.maxHeartRate,
   weatherData: activities.weatherData,
   elevationGain: activities.elevationGain,
   // Reason: routeCoordinates 是整条降采样路线的 JSON,整列取回太重;起点必在开头,
@@ -91,21 +105,34 @@ function parseStartLatLng(head: string | null): { lat: number; lng: number } | n
   return { lat, lng }
 }
 
-function mapActivityRow(row: ActivitySummaryRow, fmt: Intl.DateTimeFormat, today: string): RecentActivityContext {
-  const date = fmt.format(row.startTime)
+// 同步源自动起的名字:只重复了类型/时段,对用户没有意义。「室内跑步」带场地信息,保留。
+const GENERIC_TITLE =
+  /^(?:keep\s*)?(?:户外|清晨|早晨|上午|午间|午后|下午|傍晚|晚间|夜间)?\s*(?:跑步|骑行|单车|步行|徒步|行走)$|^(?:morning|lunch|afternoon|evening|night)\s+(?:run|ride|walk|hike)$/i
+
+function customTitle(title: string, raceName: string | null): string | null {
+  const text = title.trim()
+  return !text || text === raceName?.trim() || GENERIC_TITLE.test(text) ? null : text
+}
+
+function mapActivityRow(row: ActivitySummaryRow, today: string): RecentActivityContext {
+  const date = shanghaiDate(row.startTime)
   const daysAgo = Math.max(0, Math.round((Date.parse(today) - Date.parse(date)) / 86_400_000))
   const distanceKm = row.distance / 1000
   // Reason: Keep 摘要有时缺 averagePace,用距离/时长推导;但距离过小(GPS 抖动/误触的几十米"活动")
   // 推出的配速是垃圾还长得像真的,所以只在 ≥0.1km 时推导,更短的就不给配速。存量 averagePace 一律信。
   const paceSecPerKm = row.averagePace ?? (distanceKm >= 0.1 ? row.duration / distanceKm : null)
   return {
+    id: row.id,
     date,
+    startedAt: `${timeOfDayLabel(row.startTime)} ${shanghaiClock(row.startTime)}`,
+    title: customTitle(row.title, row.raceName),
     daysAgo,
     type: row.type,
     distanceKm: Math.round(distanceKm * 100) / 100,
     durationMin: Math.round(row.duration / 60),
     paceText: formatPace(paceSecPerKm),
     avgHeartRate: row.averageHeartRate ?? null,
+    maxHeartRate: row.maxHeartRate ?? null,
     weather: parseActivityWeather(row.weatherData),
     elevationGainM:
       row.elevationGain != null && Number.isFinite(row.elevationGain) ? Math.round(row.elevationGain) : null,
@@ -146,9 +173,8 @@ export async function queryActivityContext(
     .where(conditions.length ? and(...conditions) : undefined)
     .orderBy(desc(activities.startTime))
     .limit(limit)
-  const fmt = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' })
-  const today = fmt.format(new Date())
-  return rows.map(row => mapActivityRow(row, fmt, today))
+  const today = shanghaiDate()
+  return rows.map(row => mapActivityRow(row, today))
 }
 
 /**
@@ -169,8 +195,7 @@ export async function getLatestActivityPerType(): Promise<RecentActivityContext[
   // 先取所有出现过的类型(基数极小:跑/骑/走…),再各查最近一条。
   // Reason: 不能"扫最近 N 条 + JS 去重"——若某类型全被更晚的其他类型挤到 N 条之外,就会漏掉它的最近一次。
   const typeRows = await db.selectDistinct({ type: activities.type }).from(activities)
-  const fmt = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' })
-  const today = fmt.format(new Date())
+  const today = shanghaiDate()
   const perType = await Promise.all(
     typeRows.map(async ({ type }) => {
       const [row] = await db
@@ -179,7 +204,7 @@ export async function getLatestActivityPerType(): Promise<RecentActivityContext[
         .where(eq(activities.type, type))
         .orderBy(desc(activities.startTime))
         .limit(1)
-      return row ? mapActivityRow(row, fmt, today) : null
+      return row ? mapActivityRow(row, today) : null
     }),
   )
   return perType.filter((item): item is RecentActivityContext => item !== null)

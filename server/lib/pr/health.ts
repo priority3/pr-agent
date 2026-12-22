@@ -1,8 +1,10 @@
-import { desc, eq } from 'drizzle-orm'
+import { and, desc, eq, gt, lte } from 'drizzle-orm'
 
 import { getActivitiesDb } from '@/lib/db/client'
 import { healthDailyMetrics } from '@/lib/db/schema'
 import { generateId } from '@/lib/utils'
+
+import { shiftDate } from './shanghai-time'
 
 export interface HealthDailyMetricInput {
   date: string
@@ -118,4 +120,32 @@ export async function listHealthDailyMetrics(limit = 14) {
 
 export async function getLatestHealthDailyMetrics(limit = 7) {
   return listHealthDailyMetrics(limit)
+}
+
+/** 这条记录里有没有任何一项读数。上报端没拿到数据时也会落一行,全是空值。 */
+export function hasHealthReading(metric: HealthDailyMetricContext): boolean {
+  return [
+    metric.sleepMinutes,
+    metric.deepSleepMinutes,
+    metric.remSleepMinutes,
+    metric.hrv,
+    metric.restingHr,
+    metric.steps,
+    metric.envAudioDb,
+  ].some(value => value != null)
+}
+
+/**
+ * 截至某天(含)往前 N 天内、确有读数的记录,新的在前。
+ * Reason: 「最近 N 条」在上报中断后会一直返回几个月前的数据,拿去当近况讲就是错的;
+ * 要讲给用户听的地方都按日期窗口取。
+ */
+export async function getHealthWindow(endDate: string, days: number): Promise<HealthDailyMetricContext[]> {
+  const db = await getActivitiesDb()
+  const rows = await db
+    .select()
+    .from(healthDailyMetrics)
+    .where(and(lte(healthDailyMetrics.date, endDate), gt(healthDailyMetrics.date, shiftDate(endDate, -days))))
+    .orderBy(desc(healthDailyMetrics.date))
+  return rows.map(toContext).filter(hasHealthReading)
 }

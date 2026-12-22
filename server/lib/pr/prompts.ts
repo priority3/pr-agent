@@ -1,7 +1,8 @@
 import type { DailyContext, PrContext, RecentActivityContext } from './context'
-import { raceGoalSummary } from './race-goals'
+import { nextRaceGoal, raceGoalSummary } from './race-goals'
+import { shanghaiClock, shanghaiDate, timeOfDayLabel } from './shanghai-time'
 
-export const PR_REVIEW_PROMPT_VERSION = 'pr-activity-review-v1'
+export const PR_REVIEW_PROMPT_VERSION = 'pr-activity-review-v2'
 export const PR_DAILY_PROMPT_VERSION = 'pr-daily-review-v3'
 
 function formatPace(pace: number | null) {
@@ -39,13 +40,14 @@ export function buildPrActivityReviewSystemPrompt() {
 export function buildPrActivityReviewUserPrompt(context: PrContext) {
   const { activity, recentTraining, raceGoals, healthDailyMetrics } = context
   const summary = activity.summary
+  const startTime = new Date(summary.startTime)
 
   return `请为这次活动生成 PR 跑后复盘。
 
 ## 本次活动事实
 - 标题：${summary.title}
 - 类型：${summary.type}
-- 开始时间：${summary.startTime}
+- 开始时间：${shanghaiDate(startTime)} ${timeOfDayLabel(startTime)} ${shanghaiClock(startTime)}
 - 距离：${summary.distanceKm.toFixed(2)} km
 - 用时：${formatDuration(summary.durationSec)}
 - 平均配速：${formatPace(summary.averagePaceSecPerKm)}/km
@@ -82,7 +84,7 @@ ${raceGoals
   .map(goal => {
     const target = goal.targetTimeSec ? `，目标时间 ${formatDuration(goal.targetTimeSec)}` : ''
     const notes = goal.notes ? `，备注：${goal.notes}` : ''
-    return `- ${goal.name}｜${goal.distanceMeters / 1000} km｜${goal.raceDate}｜${goal.daysUntilRace} 天后${target}${notes}`
+    return `- ${goal.name}｜${goal.distanceMeters / 1000} km｜${goal.raceDate}｜${goal.daysUntilRace < 0 ? `已过去 ${-goal.daysUntilRace} 天` : `${goal.daysUntilRace} 天后`}${target}${notes}`
   })
   .join('\n') || '- 暂无 active 比赛目标'}
 
@@ -100,7 +102,7 @@ ${healthDailyMetrics
     ].filter(Boolean)
     return `- ${pieces.join('，')}（来源：${metric.source}）`
   })
-  .join('\n') || '- 暂无恢复数据'}
+  .join('\n') || '- 暂无恢复数据（这次不要谈睡眠、HRV、静息心率、恢复状态）'}
 
 ## 用户主观反馈
 ${context.subjectiveFeedback
@@ -166,7 +168,7 @@ export function buildRuleBasedPrReview(context: PrContext) {
     : '心率数据暂时不完整'
 
   const latestFeedback = context.subjectiveFeedback[0]
-  const latestGoal = raceGoals[0]
+  const latestGoal = nextRaceGoal(raceGoals)
   const latestHealth = healthDailyMetrics[0]
   const habitSignal = context.trainingHabitSignals[0]
   const knowledge = context.retrievedKnowledge[0]
@@ -311,7 +313,7 @@ export function buildFriendDiaryUserPrompt(input: {
     ? activities
         .map(
           a =>
-            `- ${a.date}（${a.daysAgo === 0 ? '今天' : a.daysAgo === 1 ? '昨天' : `${a.daysAgo}天前`}）：${a.type} ${a.distanceKm}km / ${a.durationMin}分${a.paceText ? ` / ${a.paceText}` : ''}${a.avgHeartRate ? ` / 心率${a.avgHeartRate}` : ''}`,
+            `- ${a.date} ${a.startedAt}（${a.daysAgo === 0 ? '今天' : a.daysAgo === 1 ? '昨天' : `${a.daysAgo}天前`}）：${a.type}${a.raceName ? `「${a.raceName}」` : a.title ? `「${a.title}」` : ''} ${a.distanceKm}km / ${a.durationMin}分${a.paceText ? ` / ${a.paceText}` : ''}${a.avgHeartRate ? ` / 心率${a.avgHeartRate}` : ''}`,
         )
         .join('\n')
     : '- 本期暂无运动记录'

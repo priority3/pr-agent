@@ -139,7 +139,7 @@ try {
   })
   const block = await raceGoalsProvider.load({ message: '两场半马怎么准备', today: '2026-09-09', hasImage: false })
   check('后续聊天读取详细来源和两场比赛间隔', () => {
-    assert(block?.lines.some(line => line.includes('间隔 7 天')))
+    assert(block?.lines.some(line => line.includes('相隔 7 天')))
     assert(block?.lines.some(line => line.includes(document.url)))
     assert(block?.lines.some(line => line.includes('成都半马')))
   })

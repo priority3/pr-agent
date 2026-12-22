@@ -11,11 +11,13 @@ import {
 import { getActivitiesDb } from '@/lib/db/client'
 import { activities } from '@/lib/db/schema'
 
-import { getLatestHealthDailyMetrics, type HealthDailyMetricContext } from './health'
+import { getHealthWindow, type HealthDailyMetricContext } from './health'
 import { listSubjectiveFeedbackForActivity, type SubjectiveFeedbackContext } from './feedback'
 import { getRaceGoalContext, type RaceGoalContext } from './race-goals'
 import { retrieveKnowledge, type KnowledgeContext } from './rag'
 import { getFriendProfile, listContextMemories, type MemoryContext } from './memory'
+import { annotatePassedDates } from './passed-dates'
+import { shanghaiDate, timeOfDayLabel } from './shanghai-time'
 
 export const PR_CONTEXT_BUILDER_VERSION = 'pr-context-v1'
 
@@ -111,7 +113,12 @@ export async function buildCompanionProfileContext(): Promise<CompanionProfileCo
   return {
     displayName: profile.displayName,
     companionStyle: parseStringArray(profile.companionStyleJson),
-    activeGoals: parseStringArray(profile.activeGoalsJson),
+    // 画像里的比赛倒计时是投影那一刻的快照,过几天就不准;比赛目标另有实时来源,这里去掉。
+    activeGoals: await Promise.all(
+      parseStringArray(profile.activeGoalsJson)
+        .filter(goal => !/（(还有 \d+ 天|已结束)/.test(goal))
+        .map(goal => annotatePassedDates(goal)),
+    ),
     trainingPreferences: parseStringArray(profile.trainingPreferencesJson),
     injuryWatchlist: parseStringArray(profile.injuryWatchlistJson),
     recentState: parseJson(profile.recentStateJson),
@@ -119,15 +126,6 @@ export async function buildCompanionProfileContext(): Promise<CompanionProfileCo
     projectionVersion: profile.projectionVersion,
     updatedAt: profile.updatedAt,
   }
-}
-
-function timeBucketLabel(hour: number) {
-  if (hour >= 5 && hour < 9) return '清晨'
-  if (hour >= 9 && hour < 12) return '上午'
-  if (hour >= 12 && hour < 14) return '午间'
-  if (hour >= 14 && hour < 18) return '下午'
-  if (hour >= 18 && hour < 22) return '晚间'
-  return '夜间'
 }
 
 function median(values: number[]) {
@@ -170,7 +168,7 @@ async function buildTrainingHabitSignals(input: {
   if (windowRows.length >= 4) {
     const buckets = new Map<string, number>()
     for (const row of windowRows) {
-      const label = timeBucketLabel(row.startTime.getHours())
+      const label = timeOfDayLabel(row.startTime)
       buckets.set(label, (buckets.get(label) ?? 0) + 1)
     }
     const dominant = Array.from(buckets.entries()).sort((a, b) => b[1] - a[1])[0]
@@ -182,7 +180,7 @@ async function buildTrainingHabitSignals(input: {
         // Content stays count-free so dedup-by-content merges across reviews; counts live in evidence.
         content: `近 90 天 ${input.activity.summary.type} 活动多集中在${dominant[0]}，是一个可持续观察的训练时间习惯。`,
         confidence,
-        evidence: activityEvidence(windowRows.filter(row => timeBucketLabel(row.startTime.getHours()) === dominant[0])),
+        evidence: activityEvidence(windowRows.filter(row => timeOfDayLabel(row.startTime) === dominant[0])),
       })
     }
 
@@ -245,7 +243,7 @@ export async function buildPrContext(activityId: string): Promise<PrContext | nu
       listSubjectiveFeedbackForActivity(activityId, 5),
       listContextMemories(8),
       getRaceGoalContext(3),
-      getLatestHealthDailyMetrics(7),
+      getHealthWindow(shanghaiDate(new Date(activity.summary.startTime)), 7),
       retrieveKnowledge(knowledgeQuery, 3),
       buildCompanionProfileContext(),
     ])
@@ -338,12 +336,13 @@ export interface DailyContext {
  */
 export async function buildDailyContext(date: string): Promise<DailyContext> {
   const [recentHealth, companionProfile, memoryItems, raceGoals] = await Promise.all([
-    getLatestHealthDailyMetrics(14),
+    getHealthWindow(date, 14),
     buildCompanionProfileContext(),
     listContextMemories(8),
     getRaceGoalContext(3),
   ])
-  const todayHealth = recentHealth.find(item => item.date === date) ?? recentHealth[0] ?? null
+  // 只认当天的记录:缺了就是缺了,不拿前几天的顶替。
+  const todayHealth = recentHealth.find(item => item.date === date) ?? null
   const memoryVersion = memoryItems.reduce((max, item) => Math.max(max, item.version), 0)
 
   const inputHash = hashPrInput({

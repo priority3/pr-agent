@@ -7,17 +7,17 @@ import {
   activities,
   activityReviews,
   agentRuns,
-  agentStateSnapshots,
   friendDiaryEntries,
   subjectiveFeedback,
 } from '@/lib/db/schema'
 import { generateId } from '@/lib/utils'
 import { writeSnapshot } from './chat-background'
 
-import { getLatestHealthDailyMetrics } from './health'
+import { getHealthWindow } from './health'
 import { getRecentLifeEvents } from './life-events'
 import { listContextMemories, projectFriendProfile } from './memory'
-import { getRaceGoalContext } from './race-goals'
+import { getRaceGoalContext, nextRaceGoal } from './race-goals'
+import { shanghaiDate } from './shanghai-time'
 
 const WEEKLY_BUILDER_VERSION = 'pr-weekly-context-v1'
 const WEEKLY_PROMPT_VERSION = 'pr-weekly-rule-v1'
@@ -46,7 +46,7 @@ interface WeeklyContext {
     cyclingDistanceKm: number
   }
   raceGoals: Awaited<ReturnType<typeof getRaceGoalContext>>
-  healthDailyMetrics: Awaited<ReturnType<typeof getLatestHealthDailyMetrics>>
+  healthDailyMetrics: Awaited<ReturnType<typeof getHealthWindow>>
   lifeEvents: Awaited<ReturnType<typeof getRecentLifeEvents>>
   memoryItems: Awaited<ReturnType<typeof listContextMemories>>
   feedback: Array<{
@@ -135,7 +135,7 @@ async function buildWeeklyContext(start: Date, end: Date): Promise<WeeklyContext
 
   const [raceGoals, healthDailyMetrics, lifeEvents, memoryItems] = await Promise.all([
     getRaceGoalContext(3),
-    getLatestHealthDailyMetrics(7),
+    getHealthWindow(shanghaiDate(end), 7),
     getRecentLifeEvents(7, 8),
     listContextMemories(8),
   ])
@@ -161,7 +161,7 @@ async function buildWeeklyContext(start: Date, end: Date): Promise<WeeklyContext
 }
 
 function buildWeeklyReviewContent(context: WeeklyContext) {
-  const latestGoal = context.raceGoals[0]
+  const latestGoal = nextRaceGoal(context.raceGoals)
   const latestHealth = context.healthDailyMetrics[0]
   const lastActivity = context.activities[0]
   const feedback = context.feedback[0]
@@ -184,21 +184,6 @@ function buildWeeklyReviewContent(context: WeeklyContext) {
 ${goalText}${healthText}${feedbackText}${lifeText}
 
 下一步建议先守住节奏：如果恢复状态偏弱，优先轻松跑或休息；如果状态稳定，再把一节质量训练放到身体最松的那天。`
-}
-
-function buildDiaryContent(context: WeeklyContext) {
-  const goal = context.raceGoals[0]
-  const health = context.healthDailyMetrics[0]
-  const lifeEvent = context.lifeEvents[0]
-  const memoryLine = context.memoryItems.slice(0, 3).map(memory => memory.content).join('；')
-
-  return [
-    `${context.periodStart.slice(0, 10)} 到 ${context.periodEnd.slice(0, 10)}：本周 ${context.totals.activities} 次活动，${context.totals.distanceKm.toFixed(2)} km。`,
-    goal ? `当前目标 ${goal.name} 进入倒计时 ${goal.daysUntilRace} 天。` : '当前没有明确 active 比赛目标。',
-    health ? `最近恢复标签是 ${health.recoveryLabel}，后续复盘需要继续观察睡眠/HRV 是否稳定。` : '恢复数据不足，后续不要直接推断睡眠状态。',
-    lifeEvent?.observation?.summary ? `生活观察：${String(lifeEvent.observation.summary)}。` : '本周暂无生活观察输入。',
-    memoryLine ? `需要延续的长期上下文：${memoryLine}。` : '长期记忆还少，先以事实复盘为主。',
-  ].join('\n')
 }
 
 export async function generateWeeklyReview(options: {
@@ -225,7 +210,7 @@ export async function generateWeeklyReview(options: {
     .limit(1)
 
   if (currentRows[0] && !options.force && currentRows[0].inputHash === inputHash) {
-    return { reviewId: currentRows[0].id, diaryId: null, generated: false, subjectId }
+    return { reviewId: currentRows[0].id, generated: false, subjectId }
   }
 
   const runId = generateId('run')
@@ -248,9 +233,7 @@ export async function generateWeeklyReview(options: {
 
   try {
     const content = buildWeeklyReviewContent(context)
-    const diaryContent = buildDiaryContent(context)
     const reviewId = generateId('review')
-    const diaryId = generateId('diary')
 
     for (const row of currentRows) {
       await db
@@ -277,21 +260,6 @@ export async function generateWeeklyReview(options: {
       isCurrent: true,
     })
 
-    await db.insert(friendDiaryEntries).values({
-      id: diaryId,
-      periodStart: start,
-      periodEnd: end,
-      content: diaryContent,
-      observationsJson: serialize({
-        totals: context.totals,
-        raceGoals: context.raceGoals,
-        latestHealth: context.healthDailyMetrics[0] ?? null,
-        lifeEvents: context.lifeEvents,
-      }),
-      memoryPatchesJson: serialize([]),
-      model: 'rule-based-diary-v1',
-    })
-
     await db
       .update(agentRuns)
       .set({
@@ -303,10 +271,10 @@ export async function generateWeeklyReview(options: {
       })
       .where(eq(agentRuns.id, runId))
 
-    await writeSnapshot(runId, 'persist_output', { reviewId, diaryId })
+    await writeSnapshot(runId, 'persist_output', { reviewId })
     await projectFriendProfile()
 
-    return { reviewId, diaryId, generated: true, subjectId }
+    return { reviewId, generated: true, subjectId }
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : String(error)
     await db

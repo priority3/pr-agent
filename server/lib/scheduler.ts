@@ -25,7 +25,7 @@ import { generateDailyReview } from './pr/daily'
 import { generateFriendDiary } from './pr/diary'
 import { reconcileMemories, runMemoryMaintenance } from './pr/memory'
 import { projectPersona } from './pr/persona'
-import { generatePrReviewsForActivities } from './pr/review'
+import { catchUpPrReviews } from './pr/review'
 import { reclaimStaleRuns } from './pr/state'
 import { generateWeeklyReview } from './pr/weekly'
 import { getRuntimeSetting, getRuntimeSettings } from './config'
@@ -45,10 +45,24 @@ async function jobPrDailyReview() {
     const result = await generateDailyReview()
     const elapsed = ((Date.now() - startTime) / 1000).toFixed(1)
     console.log(
-      `[Scheduler] pr_daily_review ${result.generated ? 'generated' : 'skipped'}: ${result.subjectId} in ${elapsed}s`,
+      `[Scheduler] pr_daily_review ${result.generated ? 'generated' : `skipped${'skipped' in result ? ` (${result.skipped})` : ''}`}: ${result.subjectId} in ${elapsed}s`,
     )
   } catch (err) {
     console.warn(`[Scheduler] pr_daily_review error: ${(err as Error).message}`)
+  }
+}
+
+async function jobReviewCatchUp() {
+  console.log('[Scheduler] Running PR review catch-up job...')
+  const startTime = Date.now()
+  try {
+    const result = await catchUpPrReviews()
+    const elapsed = ((Date.now() - startTime) / 1000).toFixed(1)
+    console.log(
+      `[Scheduler] review_catch_up: pending ${result.pending}, generated ${result.generated}, kept ${result.skipped}, failed ${result.failed} in ${elapsed}s`,
+    )
+  } catch (err) {
+    console.warn(`[Scheduler] review_catch_up error: ${(err as Error).message}`)
   }
 }
 
@@ -142,6 +156,8 @@ export interface JobDef {
 export const DEFAULT_JOBS: JobDef[] = [
   // 事件驱动(健康上报触发)为主;此处是缺失时的正午幂等兜底。
   { id: 'pr_daily_review', name: 'PR 每日反思(兜底)', cron: '0 12 * * *', handler: jobPrDailyReview },
+  // 复盘补写:同步时模型不可用而留下模板的,错开整点再试(只看近 7 天,每次最多 3 条)。
+  { id: 'review_catch_up', name: 'PR 复盘补写', cron: '17 9,15,21 * * *', handler: jobReviewCatchUp },
   { id: 'weekly_review', name: 'PR 周总结', cron: '0 20 * * 0', handler: jobWeeklyReview },
   // 老友日记:每周日 21:31(周总结之后),把本周脉络蒸馏成日记 + 候选记忆 → 刷新画像。
   { id: 'friend_diary', name: 'PR 老友日记', cron: '31 21 * * 0', handler: jobFriendDiary },

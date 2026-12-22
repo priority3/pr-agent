@@ -87,6 +87,7 @@ curl -b /tmp/pr.cookie -X POST http://<你的地址>/api/pr/access/links
 
 **手表数据(睡眠 / HRV / 静息心率 / 步数)**
 用 iOS「快捷指令」每天早上自动 POST 到 `/api/health/daily`。收到就触发当天的晨间反思。
+中英文系统的格式都认,返回里的 `message` 会说清收到了什么;手机配置步骤见 [docs/ingest.md](./docs/ingest.md#在-iphone-上配置)。
 
 **跑步记录**
 POST 到 `/api/activities/import`,喂距离时长就行,有 GPX 更好。谁来喂都行 —— 手动、脚本、

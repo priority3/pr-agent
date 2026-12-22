@@ -17,14 +17,19 @@ export interface SleepSegmentInput {
 
 export type SleepStage = 'deep' | 'rem' | 'core' | 'inbed' | 'awake' | 'other'
 
-/** Map Apple's stage label (In Bed / Core / Deep / REM / Awake) to a bucket. */
+/**
+ * Map Apple's stage label to a bucket. Labels follow the phone's language:
+ * In Bed / Core / Deep / REM / Awake, or 卧床 / 核心睡眠 / 深度睡眠 / 快速动眼睡眠 / 清醒.
+ */
 export function classifyStage(stage: string): SleepStage {
   const s = stage.toLowerCase()
-  if (s.includes('deep')) return 'deep'
-  if (s.includes('rem')) return 'rem'
-  if (s.includes('core') || s.includes('asleep')) return 'core'
-  if (s.includes('bed')) return 'inbed'
-  if (s.includes('awake') || s.includes('wake')) return 'awake'
+  if (/deep|深/.test(s)) return 'deep'
+  if (/rem|动眼/.test(s)) return 'rem'
+  if (/core|asleep|核心|浅/.test(s)) return 'core'
+  if (/bed|床/.test(s)) return 'inbed'
+  if (/wake|醒/.test(s)) return 'awake'
+  // 旧款手表不分阶段,只有「睡眠」:放最后,免得抢走上面更具体的
+  if (/睡/.test(s)) return 'core'
   return 'other'
 }
 
@@ -136,7 +141,9 @@ export function deriveSleep(sleepSegments: unknown, extraNapSegments?: unknown):
   }
 
   const asleep = core + deep + rem
-  const hasNight = night.length > 0
+  // Zero asleep minutes means the samples carried no sleep (only in-bed/awake, or unknown
+  // labels) — report "no reading" rather than "slept 0 minutes", which would read as poor.
+  const hasNight = asleep > 0
   const round = (n: number) => Math.round(n)
 
   return {

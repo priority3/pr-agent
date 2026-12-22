@@ -34,8 +34,10 @@ export function isAuthenticated(c: Context): boolean {
  * admin 会话 或 Bearer <token> 二选一。上报设备(iOS 快捷指令)带不了会话 cookie,
  * 用共享 token 鉴权;管理端(宿主界面 / curl)走会话 cookie。token 读取失败不升级为 500
  * (降级到会话鉴权)。
+ *
+ * deniedHint:给设备端看的失败说明。上报是无人值守的,被拒时要在手机上看得懂、在日志里留痕。
  */
-function tokenOrSessionAuth(settingKey: string, logTag: string): MiddlewareHandler {
+function tokenOrSessionAuth(settingKey: string, logTag: string, deniedHint?: string): MiddlewareHandler {
   return async (c, next) => {
     let expectedToken = ''
     try {
@@ -49,7 +51,12 @@ function tokenOrSessionAuth(settingKey: string, logTag: string): MiddlewareHandl
       expectedToken.length > 0 && providedToken != null && safeEqual(providedToken, expectedToken)
     const sessionOk = tokenOk ? false : isAuthenticated(c)
 
-    if (!tokenOk && !sessionOk) return c.json({ error: 'Unauthorized' }, 401)
+    if (!tokenOk && !sessionOk) {
+      if (!deniedHint) return c.json({ error: 'Unauthorized' }, 401)
+      const reason = !expectedToken ? '服务端没配密钥' : providedToken == null ? '请求没带 Bearer 密钥' : '密钥不一致'
+      console.warn(`[${logTag}] 拒绝 ${c.req.method} ${c.req.path}:${reason}`)
+      return c.json({ error: 'Unauthorized', message: deniedHint }, 401)
+    }
     await next()
   }
 }
@@ -84,7 +91,11 @@ export const withPrChatAuth: MiddlewareHandler = async (c, next) => {
 }
 
 /** 健康数据上报:admin 会话 或 Bearer HEALTH_IMPORT_TOKEN。 */
-export const withHealthImportAuth = tokenOrSessionAuth('HEALTH_IMPORT_TOKEN', 'health-import')
+export const withHealthImportAuth = tokenOrSessionAuth(
+  'HEALTH_IMPORT_TOKEN',
+  'health-import',
+  '上报密钥不对或没带。请求头 Authorization 要写成「Bearer 密钥」，Bearer 后面有一个空格。',
+)
 
 /**
  * 管理端点:admin 会话 或 Bearer PR_ADMIN_TOKEN。

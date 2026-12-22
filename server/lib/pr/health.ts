@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, lte } from 'drizzle-orm'
+import { and, desc, eq, gt, lte, sql } from 'drizzle-orm'
 
 import { getActivitiesDb } from '@/lib/db/client'
 import { healthDailyMetrics } from '@/lib/db/schema'
@@ -68,6 +68,8 @@ function toContext(row: typeof healthDailyMetrics.$inferSelect): HealthDailyMetr
 
 /**
  * Idempotently upserts one day's recovery metrics keyed by (date, source).
+ * A null field means "not reported this time" and keeps the stored value, so a later
+ * partial upload (e.g. phone locked, some samples unreadable) never wipes the morning's data.
  * Returns the stored row so callers get the persisted id (which, on update,
  * is the original row's id — not a newly generated one).
  */
@@ -94,14 +96,14 @@ export async function upsertHealthDailyMetric(
     .onConflictDoUpdate({
       target: [healthDailyMetrics.date, healthDailyMetrics.source],
       set: {
-        sleepMinutes: input.sleepMinutes ?? null,
-        deepSleepMinutes: input.deepSleepMinutes ?? null,
-        remSleepMinutes: input.remSleepMinutes ?? null,
-        hrv: input.hrv ?? null,
-        restingHr: input.restingHr ?? null,
-        steps: input.steps ?? null,
-        envAudioDb: input.envAudioDb ?? null,
-        payloadJson: input.payload == null ? null : JSON.stringify(input.payload),
+        sleepMinutes: sql`coalesce(excluded.sleep_minutes, ${healthDailyMetrics.sleepMinutes})`,
+        deepSleepMinutes: sql`coalesce(excluded.deep_sleep_minutes, ${healthDailyMetrics.deepSleepMinutes})`,
+        remSleepMinutes: sql`coalesce(excluded.rem_sleep_minutes, ${healthDailyMetrics.remSleepMinutes})`,
+        hrv: sql`coalesce(excluded.hrv, ${healthDailyMetrics.hrv})`,
+        restingHr: sql`coalesce(excluded.resting_hr, ${healthDailyMetrics.restingHr})`,
+        steps: sql`coalesce(excluded.steps, ${healthDailyMetrics.steps})`,
+        envAudioDb: sql`coalesce(excluded.env_audio_db, ${healthDailyMetrics.envAudioDb})`,
+        payloadJson: sql`coalesce(excluded.payload_json, ${healthDailyMetrics.payloadJson})`,
       },
     })
     .returning()

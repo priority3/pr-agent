@@ -26,13 +26,34 @@ function serialize(value: unknown) {
  * 没有数据还硬写只能拿旧数据顶替 —— 健康上报断了之后,线上连续三个月的反思都绑在
  * 9 月 2 日那条空记录上。
  */
-export async function generateDailyReview(options: {
+interface DailyReviewOptions {
+  /** 健康上报触发时传那条记录的日期;定时兜底 / 手动不传,就是今天。 */
   date?: string
   force?: boolean
-} = {}) {
+}
+
+/** 每天正在写的反思,键是日期。 */
+const inFlight = new Map<string, Promise<unknown>>()
+
+/**
+ * 生成某一天的反思;同一天的多次请求排队执行。
+ * Reason: 一天可以分几次上报,写一份要等模型几十秒。并行写会撞唯一约束,后到的数据进不了反思;
+ * 排队后,后一次能看到最新数据再决定要不要重写(数据没变会直接跳过)。
+ */
+export function generateDailyReview(options: DailyReviewOptions = {}) {
+  const date = options.date ?? shanghaiDate()
+  const previous = inFlight.get(date) ?? Promise.resolve()
+  const run = previous.catch(() => undefined).then(() => writeDailyReview(date, options.force))
+  inFlight.set(date, run)
+  const release = () => {
+    if (inFlight.get(date) === run) inFlight.delete(date)
+  }
+  run.then(release, release)
+  return run
+}
+
+async function writeDailyReview(subjectId: string, force = false) {
   const db = await getActivitiesDb()
-  // 健康上报触发时由调用方传入那条记录的日期;定时兜底/手动不传,就是今天。
-  const subjectId = options.date ?? shanghaiDate()
   const context = await buildDailyContext(subjectId)
   const inputHash = context.stateSnapshot.inputHash
 
@@ -57,13 +78,13 @@ export async function generateDailyReview(options: {
   // 模板只是模型不可用时的占位:数据没变也再试一次(上报时失败,正午兜底补写)。
   const isTemplate = existing?.model.startsWith('rule-based') ?? false
   const sameInput = existing?.inputHash === inputHash || existing?.inputHash.startsWith(`${inputHash}:regenerated:`)
-  if (existing && !options.force && !isTemplate && sameInput) {
+  if (existing && !force && !isTemplate && sameInput) {
     return { reviewId: existing.id, generated: false, subjectId }
   }
 
   const runId = generateId('run')
   // 复盘表和运行表都对输入哈希有唯一约束,补写时输入没变,必须带后缀
-  const runInputHash = options.force || isTemplate ? `${inputHash}:regenerated:${Date.now().toString(36)}` : inputHash
+  const runInputHash = force || isTemplate ? `${inputHash}:regenerated:${Date.now().toString(36)}` : inputHash
   await db
     .insert(agentRuns)
     .values({

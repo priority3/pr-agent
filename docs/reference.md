@@ -38,6 +38,7 @@
 | `GET·PUT /api/pr/settings` | 会话 | AI 网关运行时配置(白名单 8 键,密文落库,改完即生效免重启) |
 | `POST /api/pr/knowledge` | 会话 | 知识库文档导入(RAG) |
 | `POST /api/pr/feedback` | 会话 | 反馈事件 |
+| `GET /api/pr/data/health-status` | 设备令牌 | 今天的身体数据到了没有(只有日期和字段名,不含读数) |
 | `GET /api/health` | 公开 | 存活探针 |
 | `GET·POST /api/health/daily` | 会话 或 `HEALTH_IMPORT_TOKEN` | 健康指标查询 / 上报 |
 | `POST /api/activities/import` | 会话 或 `HEALTH_IMPORT_TOKEN` | 通用活动导入 |
@@ -81,7 +82,7 @@ curl -b /tmp/pr.cookie -X POST localhost:3030/api/pr/access/links \
 | 数字分身 | `PR_PERSONA_LLM`(`off` = 只跑确定性投影)、`PR_PRESENCE_URL`(实时状态上游,留空关闭)、`LORE_INGEST_TOKEN`(pr-lore 投递令牌) |
 | 复盘 | `PR_REVIEW_MODEL`、`PR_REVIEW_PROVIDER`、`PR_RETENTION_DAYS` |
 | RAG 向量 | `PR_EMBEDDING_API_KEY` / `_BASE_URL` / `_MODEL`(留空 = 纯 BM25) |
-| 摄入 | `HEALTH_IMPORT_TOKEN`(通用导入接口的鉴权;不直连 Keep/Strava,那是 admin 的职责) |
+| 摄入 | `HEALTH_IMPORT_TOKEN`(通用导入接口的鉴权;不直连 Keep/Strava,那是 admin 的职责)、`HEALTH_SHORTCUT_NAME`(聊天里「同步身体数据」要打开的快捷指令名,默认 `RunPaceFlow健康上报`) |
 | 对话内触发同步 | `SYNC_WEBHOOK_URL` / `SYNC_WEBHOOK_TOKEN`(留空 = 对话里没有 `sync_activities` 工具)、`PR_SYNC_WATCH_TIMEOUT_MS`(结果观察上限,默认 6 分钟) |
 | 富化 | `ENRICH_WEATHER`、`ENRICH_RACE_MATCH`(默认关) |
 | 可观测 | `PHOENIX_COLLECTOR_ENDPOINT` / `_PROJECT_NAME` / `_API_KEY`(服务端已内置 provider,填 endpoint 即生效;留空则 no-op、零开销) |

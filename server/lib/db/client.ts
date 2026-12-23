@@ -5,6 +5,7 @@ import { createClient, type Client } from '@libsql/client'
 import { drizzle } from 'drizzle-orm/libsql'
 
 import * as schema from './schema'
+import { serializeTransactions } from './serialize-transactions'
 
 /**
  * PR agent 数据库连接(单用户自部署,单一本地库)。
@@ -487,10 +488,8 @@ export async function getActivitiesClient(): Promise<Client> {
 
   if (!cachedClient || cachedClient.signature !== signature) {
     ensureLocalDir(url)
-    cachedClient = {
-      client: createClient({ url, authToken }),
-      signature,
-    }
+    const client = createClient({ url, authToken })
+    cachedClient = { client: url.startsWith('file:') ? serializeTransactions(client) : client, signature }
   }
 
   return cachedClient.client

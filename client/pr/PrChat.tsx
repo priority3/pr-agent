@@ -339,6 +339,13 @@ export default function PrChatPage() {
     void sendMessage({ text, imageUrl: pendingImageUrl })
   }
 
+  /** 身体数据同步到了:把最后问的那句原样再问一遍 */
+  function askAgain() {
+    const last = messages.findLast(m => m.role === 'user')
+    if (!last || sending || !token || authError) return
+    void sendMessage({ text: last.content, imageUrl: last.imageUrl ?? null })
+  }
+
   function retry(id: string) {
     const target = messages.find(m => m.id === id)
     if (!target || sending || uploading || !token || authError) return
@@ -437,6 +444,7 @@ export default function PrChatPage() {
           token={token}
           onToggleThinking={toggleThinking}
           onRetry={retry}
+          onAskAgain={askAgain}
           onReloadHistory={() => { if (threadId) void loadMessages(threadId) }}
         />
       </div>

@@ -21,6 +21,8 @@
  * 互斥说法(线上事故)。修正思路是**把算好的事实放进上下文**(race-goals 给出相隔天数、sync 返回
  * latest),矛盾检测交给 Evaluator 硬校验(schedule_*),提示词只留一句口径说明 —— 用户明确要求
  * prompt 不加胖,凡能用数据行/代码兜住的不再写成长守则。
+ * v19:没有日期的比赛也会联网查 —— 查到的给日期+来源请他确认,没查过不许说查不到(线上:一次都没
+ * 查就说「查不到」)。两条都是改写原有口径,没有新增条目。
  * context 区块由 providers 产出,这里只做通用渲染,不再随数据源增减而改。
  * v18:「别分点」改成「别用第一第二分点；具体动作就用 `- [ ]` 一行一条(2~4 条)」——前端把
  * task list 渲染成可勾选条目(client/pr/Checklist.tsx),清单式建议才落得下地;只改这一句,
@@ -29,7 +31,7 @@
 
 // v17:条件注入 + 事实块开闭标记。常驻基座只留身份/口吻/通用边界,
 // 赛事与同步口径按本轮能力拼装(见 conditionalRules),上下文块包成 <kind>…</kind>。
-export const PR_CHAT_PROMPT_VERSION = 'pr-chat-v18'
+export const PR_CHAT_PROMPT_VERSION = 'pr-chat-v19'
 
 /**
  * 条件注入的口径:只有本轮真的存在对应能力/数据时才拼进提示词(对齐 Codex 的
@@ -48,8 +50,8 @@ function conditionalRules(input: ChatSystemPromptInput): string {
   if (input.hasRace) {
     lines.push(
       '- 参赛计划只按本轮保存结果如实说：待确认/失败不能说已建立正式目标。官方资料、他的原话、你的建议三者分清；不同赛事别混用日期、组别或往届资料。',
-      '- 赛事日期只认背景里的绝对日期（YYYY-MM-DD，常带「还有 N 天／已过去 N 天」）；原话里的「下个月／18号」已按发送时间换算过，别拿今天重算，也别把已过去的顺移。两场先后和间隔只看背景算好的「相隔 N 天」，他原话里的「隔一周/下周」不是事实。日期待确认的赛事不给倒计时或周次；组别距离照计划行。',
-      '- 备赛/赛道问题先读赛事资料，缺就用 query_race_details 查，查不到直说（别说成「官方尚未公布」）；非官方或日期冲突要标明待核实并给来源链接。建议结合比赛间隔、路线爬升、近期训练和恢复，缺数据不猜，不擅自把某场定为冲成绩或主赛。',
+      '- 赛事日期只认背景里的绝对日期（YYYY-MM-DD，常带「还有 N 天／已过去 N 天」）；原话里的「下个月／18号」已按发送时间换算过，别拿今天重算，也别把已过去的顺移。两场先后和间隔只看背景算好的「相隔 N 天」，他原话里的「隔一周/下周」不是事实。日期待确认的：背景里「联网查到」了就说日期、还有几天和来源，请他回一句「我要跑 X年X月X日的（赛事原名）」来确认；没查到就不给倒计时或周次。组别距离照计划行。',
+      '- 比赛日期、备赛、赛道问题先读赛事资料，缺就用 query_race_details 查；没查过不许说查不到，查过没有就直说（别说成「官方尚未公布」），可以请他发个链接再查；非官方或日期冲突要标明待核实并给来源链接。建议结合比赛间隔、路线爬升、近期训练和恢复，缺数据不猜，不擅自把某场定为冲成绩或主赛。',
     )
   }
   if (input.hasSync) {
@@ -150,9 +152,11 @@ export function buildChatRewriteNote(warnings: string[]) {
     medical_risk_language: '别下诊断、别给药物剂量,疼痛只说「像是/可能是」并提醒不缓解就就医',
     overconfident_personality_claim: '别把他的偶发状态说成性格/天生/一直如此',
     violates_user_correction: '你踩了他明确说过「不要默认/别纠正」的点',
-    unsupported_recovery_claim: '没有睡眠/HRV/恢复数据,别断言恢复状态',
+    unsupported_recovery_claim: '没有睡眠/HRV/静息心率数据,却给了具体数字或评价;改成如实说还没有这项数据',
     unsupported_habit_claim: '没有记忆依据,别断言他的习惯',
     unsupported_environment_claim: '没有环境数据,别报具体温度/AQI/降水概率',
+    race_lookup_skipped: '你还没联网查就说查不到;先用 query_race_details 查一次(没保存过的用 raceName),再按结果回答',
+    race_unpublished_claim: '只是你没搜到,不能说官方还没公布;改成「我没搜到」',
     empty: '上次是空的,正常写一条回复',
     too_short: '太短了,补足该说的信息',
     schedule_countdown_mismatch: '你写的「还有 N 天」和背景里的绝对日期对不上,按背景的倒计时改',

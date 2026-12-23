@@ -101,10 +101,10 @@ export function useChatSend(deps: Deps) {
     const markUser = (status: Msg['status']) => commit(ms => ms.map(m => (m.id === userId ? { ...m, status } : m)))
     const pushError = (message: string) => commit(ms => [...ms, { id: newId(), role: 'assistant', content: message, error: true }])
     /** 没有流式气泡可打补丁时(非流式响应 / 没收到任何增量就 done)直接补一条完整回复 */
-    const pushReply = (content: string) => {
+    const pushReply = (content: string, healthSync: Msg['healthSync'] = null) => {
       const id = newId()
       replyId = id
-      commit(ms => [...ms, { id, role: 'assistant', content }])
+      commit(ms => [...ms, { id, role: 'assistant', content, healthSync }])
     }
     const applyResult = (result: { threadId?: string }) => {
       if (result.threadId) replyThreadId = result.threadId
@@ -206,6 +206,7 @@ export function useChatSend(deps: Deps) {
 
       if (result) {
         const answer = result.answer
+        const healthSync = result.healthSync ?? null
         markUser('sent')
         if (assistantId) {
           patchAssistant(m => ({
@@ -214,9 +215,10 @@ export function useChatSend(deps: Deps) {
             toolNote: null,
             thinkingSeconds: m.thinkingSeconds ?? elapsed(),
             content: m.content || (answer ?? '(没有回复)'),
+            healthSync,
           }))
         } else {
-          pushReply(answer ?? '(没有回复)')
+          pushReply(answer ?? '(没有回复)', healthSync)
         }
         applyResult(result)
         // 服务端登记了后续观察(如对话内同步):让外层继续盯着这个会话,别让结果落地了没人取。

@@ -273,7 +273,7 @@ try {
     for (const date of [today, day(-1)]) await db.delete(healthDailyMetrics).where(eq(healthDailyMetrics.date, date))
     const block = (await healthProvider.load(chatInput))!
     assert.match(block.lines[0], /没有身体数据/)
-    assert.deepEqual(block.data, { hasHealth: false })
+    assert.equal((block.data as { hasHealth: boolean }).hasHealth, false)
   })
 
   // ── 不戴表睡觉:只有步数(上一项已清掉今天和昨天的记录) ──
@@ -304,7 +304,7 @@ try {
     await addActivity('run-today', today, '00:05', 5)
     assert.equal((await buildPrContext('run-today'))!.healthDailyMetrics.length, 0)
     const block = (await healthProvider.load(chatInput))!
-    assert.deepEqual(block.data, { hasHealth: false })
+    assert.equal((block.data as { hasHealth: boolean }).hasHealth, false)
     assert.match(block.lines[0], /步数 6064/)
     assert.doesNotMatch(block.lines[0], /unknown|睡 -|HRV/)
     await generateWeeklyReview({ force: true })

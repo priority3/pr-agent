@@ -1,4 +1,5 @@
 import type { PrContext } from './context'
+import { hasUnsupportedRecoveryClaim } from './recovery-claims'
 
 export interface EvaluationResult {
   passed: boolean
@@ -7,6 +8,8 @@ export interface EvaluationResult {
 
 /** Facts available to the chat turn, for grounding checks on the reply. */
 export interface ChatEvalContext {
+  /** 他这轮说的话:复述他自己报的数字不算编造。 */
+  userMessage?: string
   hasHealth: boolean
   hasMemoryOrHabit: boolean
   doNotAssume: string[]
@@ -16,6 +19,20 @@ export interface ChatEvalContext {
   today?: string
   /** 已保存赛程的绝对日期;用于抓回复里自己编的倒计时/周次/场次间隔。 */
   raceSchedule?: Array<{ name: string; city?: string | null; date: string | null }>
+  /** 他问的比赛,这轮(或缓存期内)有没有真的联网查过。 */
+  raceLookupDone?: boolean
+}
+
+/** 断言官方没公布。「不代表官方没公布」「不清楚官方公布没有」不算。 */
+function claimsUnpublished(clause: string): boolean {
+  return /(?:官方|组委会|主办方)[^，。]{0,8}?(?:还没|还未|尚未|没有|没|未)(?:有)?(?:正式|对外)?(?:公布|发布|官宣|公开|定)/.test(clause)
+    && !/不代表|不等于|不说明|不能说|不确定|不清楚|不知道|是不是|有没有|可能|也许/.test(clause)
+}
+
+/** 在问某场将来的比赛是哪天。问自己以前跑过的不算,那个查运动记录就行。 */
+function asksRaceDate(message: string): boolean {
+  return /半马|全马|马拉松|比赛|赛事|越野赛/.test(message) && /什么时候|啥时候|哪天|哪一天|几号|几月|日期|时间/.test(message)
+    && !/上次|上一场|上一次|去年|以前|之前|跑过/.test(message)
 }
 
 function escapeRegExp(text: string) {
@@ -145,7 +162,7 @@ export function evaluateChatReply(content: string, ctx: ChatEvalContext): Evalua
       break
     }
   }
-  if (!ctx.hasHealth && /(睡眠|HRV|静息心率|恢复状态)/.test(content)) {
+  if (!ctx.hasHealth && hasUnsupportedRecoveryClaim(content, ctx.userMessage)) {
     warnings.push('unsupported_recovery_claim')
   }
   if (!ctx.hasMemoryOrHabit && /(你习惯|你喜欢|你通常|你经常|老习惯)/.test(content)) {
@@ -157,6 +174,14 @@ export function evaluateChatReply(content: string, ctx: ChatEvalContext): Evalua
     warnings.push('unsupported_environment_claim')
   }
   checkRaceSchedule(content, ctx, warnings)
+  // 问比赛日期,没联网查过就说查不到(线上真实对话:一次工具都没调)
+  if (ctx.raceLookupDone === false && asksRaceDate(ctx.userMessage ?? '') && /查不到|没查到|没有查到|搜不到|没搜到|没找到|找不到/.test(content)) {
+    warnings.push('race_lookup_skipped')
+  }
+  // 没搜到就说成「官方还没公布」。真实模型上出现过,而那场其实一个月前就官宣了
+  if (asksRaceDate(ctx.userMessage ?? '') && content.split(/[，,。！!；;\n]/).some(claimsUnpublished)) {
+    warnings.push('race_unpublished_claim')
+  }
   checkImplausibleUnits(content, warnings)
   return { passed: warnings.length === 0, warnings }
 }
@@ -201,7 +226,7 @@ export function evaluateActivityReview(content: string, context: PrContext): Eva
     }
   }
 
-  if (context.healthDailyMetrics.length === 0 && /(睡眠|HRV|静息心率|恢复状态)/.test(content)) {
+  if (context.healthDailyMetrics.length === 0 && hasUnsupportedRecoveryClaim(content)) {
     warnings.push('unsupported_recovery_claim')
   }
 

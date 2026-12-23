@@ -19,18 +19,23 @@ import {
 import type { CompanionProfileContext } from './context'
 import { evaluateChatReply, type ChatEvalContext } from './evaluator'
 import type { MemoryContext } from './memory'
-import { callPrModel, type PrModelMessage, type PrStreamEvent } from './model'
+import { buildChatHistory } from './chat-history'
+import { asksAboutBody, healthShortcutName } from './health-freshness'
+import { callPrModel, type PrStreamEvent } from './model'
 import {
   buildChatContextTurn,
   buildChatRewriteNote,
   buildChatSystemPrompt,
   buildRuleBasedChatReply,
 } from './prompts-chat'
+import type { HealthBlockData } from './providers/health'
 import { executeProviderTool, loadContextBlocks, providerTools } from './providers/registry'
 import { runInChatTurn, type ChatTurnContext } from './chat-turn'
 import type { KnowledgeContext } from './rag'
 import { readImageUpload, uploadNameFromUrl } from './uploads'
-import { prepareChatRacePlans } from './chat-race-plans'
+import { prepareChatRacePlans, wasRaceLookedUp } from './chat-race-plans'
+import { lookedUpRaceDate } from './race-date-research'
+import { listRacePlans, type RacePlan } from './race-plans'
 
 type ChatImage = { base64: string; mediaType: 'image/jpeg' | 'image/png' | 'image/gif' | 'image/webp' }
 
@@ -50,23 +55,6 @@ function serialize(value: unknown) {
 
 function titleFromMessage(message: string) {
   return message.trim().slice(0, 36) || 'PR 对话'
-}
-
-/**
- * Latest thread updated within `withinMs` (default 24h), else null.
- * Reason: WeChat has no per-message thread id; for this single-user companion we keep
- * a rolling conversation so multi-turn context carries across messages, but start fresh
- * after a long gap so an old topic doesn't bleed into a new one.
- */
-export async function getRecentThreadId(withinMs = 24 * 60 * 60 * 1000): Promise<string | null> {
-  const db = await getActivitiesDb()
-  const [row] = await db
-    .select()
-    .from(conversationThreads)
-    .orderBy(desc(conversationThreads.lastMessageAt))
-    .limit(1)
-  if (!row?.lastMessageAt) return null
-  return Date.now() - row.lastMessageAt.getTime() <= withinMs ? row.id : null
 }
 
 export interface ChatWithPrInput {
@@ -191,47 +179,22 @@ async function chatWithPrInner(input: ChatWithPrInput, rootSpan: Span) {
       return results
     })
 
-    // 编排层按 key 取 provider 的结构化载荷(evalCtx / 持久化 / 快照;渲染只用 blocks 行)
+    // 编排层按 key 取 provider 的结构化载荷(评审 / 持久化 / 快照;渲染只用 blocks 行)
     const blockData = new Map(blocks.map(block => [block.key, block.data]))
     const memoryItems = (blockData.get('memory') as MemoryContext[] | undefined) ?? []
     const knowledge = (blockData.get('knowledge') as KnowledgeContext[] | undefined) ?? []
     const profile = blockData.get('profile') as CompanionProfileContext | undefined
-    const healthData = blockData.get('health') as { hasHealth: boolean } | undefined
+    const healthData = blockData.get('health') as HealthBlockData | undefined
     const activityData = blockData.get('activities') as
       | { recentActivityCount: number; lastRunDaysAgo: number | null }
       | undefined
     const goalData = blockData.get('goals') as
-      | { goalLines: string[]; plans?: Array<{ name: string; city: string | null; raceDate: string | null }> }
+      | { goalLines: string[]; plans?: RacePlan[] }
       | undefined
     const envData = blockData.get('environment') as { hasEnvironment: boolean } | undefined
 
-    // 历史(不含刚插入的这条)→ 原生多轮 turns(参考 Claude Code,不再压平成文本):
-    // 合并连续同角色(assistant 落库失败会产生连续 user)满足 API 交替要求,首条必须是 user;
-    // 同时从历史 assistant 的 context_json 收集已执行过的工具调用,防止跨轮重复查。
     const historyRows = recentMessages.filter(message => message.id !== userMessageId).reverse()
-    const turns: PrModelMessage[] = []
-    const priorToolCalls: string[] = []
-    for (const row of historyRows) {
-      const role = row.role === 'assistant' ? ('assistant' as const) : ('user' as const)
-      if (role === 'assistant' && row.contextJson) {
-        try {
-          const ctx = JSON.parse(row.contextJson) as {
-            toolCalls?: Array<{ name: string; input: unknown; resultPreview?: string }>
-          }
-          for (const call of ctx.toolCalls ?? []) {
-            priorToolCalls.push(
-              `- ${call.name}(${JSON.stringify(call.input)})${call.resultPreview ? ` → ${call.resultPreview}` : ''}`,
-            )
-          }
-        } catch {
-          /* 老消息无此结构,忽略 */
-        }
-      }
-      const prev = turns[turns.length - 1]
-      if (prev && prev.role === role) prev.content += `\n${row.content}`
-      else turns.push({ role, content: row.content })
-    }
-    while (turns.length && turns[0].role === 'assistant') turns.shift()
+    const { turns, priorToolCalls } = buildChatHistory(historyRows, now)
     const historyForCuration = historyRows.map(row => ({ role: row.role, content: row.content }))
 
     // 当前这轮 = <context> 背景块 + 用户原话;若历史末尾已是 user(上一轮 assistant 落库失败),合并进去保持交替
@@ -242,7 +205,7 @@ async function chatWithPrInner(input: ChatWithPrInput, rootSpan: Span) {
         ...blocks.map(block => ({ kind: block.kind ?? block.key, title: block.title, lines: block.lines })),
         ...(racePlanResult ? [{ kind: 'race-plan-result', ...racePlanResult }] : []),
       ],
-      priorToolCalls: priorToolCalls.slice(-4),
+      priorToolCalls,
       hasImage: images.length > 0,
     })
     const lastTurn = turns[turns.length - 1]
@@ -261,7 +224,7 @@ async function chatWithPrInner(input: ChatWithPrInput, rootSpan: Span) {
         historyTurns: historyRows.length,
         byteLength: Buffer.byteLength(contextTurn, 'utf8'),
         contextTextHash: sha256(contextTurn),
-        priorToolCallCount: Math.min(priorToolCalls.length, 4),
+        priorToolCallCount: priorToolCalls.length,
       },
     })
 
@@ -270,7 +233,7 @@ async function chatWithPrInner(input: ChatWithPrInput, rootSpan: Span) {
       knowledgeCount: knowledge.length,
       historyTurns: historyRows.length,
       today,
-      priorToolCallCount: Math.min(priorToolCalls.length, 4),
+      priorToolCallCount: priorToolCalls.length,
       hasHealth: healthData?.hasHealth ?? false,
       hasEnvironment: envData?.hasEnvironment ?? false,
       recentActivityCount: activityData?.recentActivityCount ?? 0,
@@ -281,14 +244,24 @@ async function chatWithPrInner(input: ChatWithPrInput, rootSpan: Span) {
     })
 
     // ── draft_response (FriendPersona) + evaluate_response (Evaluator, 最多重写一次) ──
-    const evalCtx: ChatEvalContext = {
+    const evalFacts: ChatEvalContext = {
+      userMessage: input.message,
       hasHealth: healthData?.hasHealth ?? false,
       hasMemoryOrHabit: memoryItems.length > 0 || (profile?.trainingPreferences.length ?? 0) > 0,
       doNotAssume: profile?.doNotAssume ?? [],
       hasEnvironment: envData?.hasEnvironment ?? false,
-      // 赛程自洽校验:把绝对日期带进 Evaluator,抓回复里自编的倒计时/周次/场次间隔。
       today: todayDate,
-      raceSchedule: (goalData?.plans ?? []).map(plan => ({ name: plan.name, city: plan.city, date: plan.raceDate })),
+    }
+    /** 评审依据。赛事日期可能是这轮刚用工具查到的,那时背景块已经装配完,所以要重读一次。 */
+    const evalContext = async (): Promise<ChatEvalContext> => {
+      const lookedUp = toolCalls.some(call => call.name === 'query_race_details')
+      const plans = (lookedUp ? await listRacePlans().catch(() => null) : null) ?? goalData?.plans ?? []
+      return {
+        ...evalFacts,
+        // 赛程自洽校验:把绝对日期带进 Evaluator,抓回复里自编的倒计时/周次/场次间隔。
+        raceSchedule: plans.map(plan => ({ name: plan.name, city: plan.city, date: plan.raceDate ?? lookedUpRaceDate(plan.research) })),
+        raceLookupDone: lookedUp || wasRaceLookedUp(plans, input.message),
+      }
     }
     // FriendPersona 带只读工具(providers 聚合):快照不够时自己查(每次调用写 tool_use 快照可回放)
     const toolCalls: Array<{ name: string; input: unknown; resultPreview?: string }> = []
@@ -342,7 +315,7 @@ async function chatWithPrInner(input: ChatWithPrInput, rootSpan: Span) {
         'EVALUATOR',
         { 'pr.attempt': 1, [OI.INPUT]: clip(answer, 1500) },
         async span => {
-          const evaluation = evaluateChatReply(answer, evalCtx)
+          const evaluation = evaluateChatReply(answer, await evalContext())
           span.setAttribute(OI.OUTPUT, JSON.stringify(evaluation))
           return evaluation
         },
@@ -361,7 +334,7 @@ async function chatWithPrInner(input: ChatWithPrInput, rootSpan: Span) {
             'EVALUATOR',
             { 'pr.attempt': 2, [OI.INPUT]: clip(rewritten, 1500) },
             async span => {
-              const evaluation = evaluateChatReply(rewritten, evalCtx)
+              const evaluation = evaluateChatReply(rewritten, await evalContext())
               span.setAttribute(OI.OUTPUT, JSON.stringify(evaluation))
               return evaluation
             },
@@ -388,6 +361,13 @@ async function chatWithPrInner(input: ChatWithPrInput, rootSpan: Span) {
       await snapshot('draft_response', { fallback: true, error: (personaError as Error).message })
     }
 
+    // 问到身体数据、而手机今天还没上报 → 在这条回复下面给一个「同步身体数据」按钮。
+    // 由数据状态决定,不靠模型自觉:它说没说都会出现。
+    const healthSync = healthData && !healthData.freshness.receivedToday
+      && (asksAboutBody(input.message) || toolCalls.some(call => call.name === 'query_health_daily'))
+      ? { shortcut: healthShortcutName() }
+      : null
+
     // ── persist_output (assistant message + context_json 可追溯) ──
     await db.insert(conversationMessages).values({
       id: generateId('msg'),
@@ -405,6 +385,7 @@ async function chatWithPrInner(input: ChatWithPrInput, rootSpan: Span) {
         model,
         provider,
         toolCalls,
+        ...(healthSync ? { healthSync } : {}),
       }),
     })
     await snapshot('persist_output', { model, provider, warnings, attempts, toolCallCount: toolCalls.length })
@@ -446,6 +427,7 @@ async function chatWithPrInner(input: ChatWithPrInput, rootSpan: Span) {
       provider,
       warnings,
       learnedMemoryIds: [],
+      healthSync,
       activeWatch: turnContext.watchRegistered ? { kind: 'sync' as const } : null,
     }
   } catch (error) {
@@ -473,65 +455,9 @@ async function chatWithPrInner(input: ChatWithPrInput, rootSpan: Span) {
       provider: 'local-rule',
       warnings: ['orchestration_failed'],
       learnedMemoryIds: [],
+      healthSync: null,
       // 编排失败也可能已经登记过观察(工具先跑、模型后挂)——照实带上,别让用户白等结果。
       activeWatch: turnContext.watchRegistered ? { kind: 'sync' as const } : null,
     }
   }
-}
-
-export async function listConversationMessages(threadId: string, limit = 30) {
-  const db = await getActivitiesDb()
-  const rows = await db
-    .select()
-    .from(conversationMessages)
-    .where(eq(conversationMessages.threadId, threadId))
-    .orderBy(desc(conversationMessages.createdAt))
-    .limit(limit)
-
-  return rows.map(row => {
-    let imageUrl: string | null = null
-    if (row.contextJson) {
-      try {
-        const ctx = JSON.parse(row.contextJson) as { imageUrl?: string }
-        if (typeof ctx.imageUrl === 'string') imageUrl = ctx.imageUrl
-      } catch {
-        /* ignore */
-      }
-    }
-    return {
-      id: row.id,
-      threadId: row.threadId,
-      role: row.role,
-      content: row.content,
-      imageUrl,
-      createdAt: row.createdAt.toISOString(),
-    }
-  })
-}
-
-/** 列出会话(用于 H5 会话列表);按最近活动排序。 */
-export async function listConversationThreads(limit = 50) {
-  const db = await getActivitiesDb()
-  const rows = await db
-    .select()
-    .from(conversationThreads)
-    .orderBy(desc(conversationThreads.lastMessageAt))
-    .limit(limit)
-  return rows.map(row => ({
-    id: row.id,
-    title: row.title ?? 'PR 对话',
-    summary: row.summary ?? null,
-    lastMessageAt: row.lastMessageAt ? row.lastMessageAt.toISOString() : null,
-    createdAt: row.createdAt.toISOString(),
-  }))
-}
-
-/** 删除一个会话及其消息(硬删,不依赖 FK 级联)。 */
-export async function deleteConversationThread(id: string): Promise<boolean> {
-  const db = await getActivitiesDb()
-  const existing = await db.select({ id: conversationThreads.id }).from(conversationThreads).where(eq(conversationThreads.id, id)).limit(1)
-  if (!existing[0]) return false
-  await db.delete(conversationMessages).where(eq(conversationMessages.threadId, id))
-  await db.delete(conversationThreads).where(eq(conversationThreads.id, id))
-  return true
 }

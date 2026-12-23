@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { and, asc, eq, inArray } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull } from 'drizzle-orm'
 
 import { getActivitiesDb } from '@/lib/db/client'
 import { memoryEvents, memoryItems, raceGoals, racePlans } from '@/lib/db/schema'
@@ -40,6 +40,7 @@ function planContent(plan: Pick<RacePlan, 'name' | 'raceDate' | 'city' | 'distan
 
 /** 计划、正式目标、文字记忆同一事务写入;重放消息不产生重复目标。 */
 export async function saveRacePlans(plans: ExtractedRacePlan[], runId?: string): Promise<RacePlan[]> {
+  if (!plans.length) return []
   if (isAdminDataConfigured()) return adminSyncRacePlans(plans, runId)
   const db = await getActivitiesDb()
   const ids: string[] = []
@@ -132,5 +133,7 @@ export async function saveRaceResearch(plan: RacePlan, research: RaceResearch) {
   const db = await getActivitiesDb()
   // 资料查询期间用户可能改了日期;过期结果不能写回新一届赛事。
   await db.update(racePlans).set({ researchJson: JSON.stringify(research), updatedAt: new Date() })
-    .where(and(eq(racePlans.id, plan.id), eq(racePlans.name, plan.name), eq(racePlans.raceDate, plan.raceDate!)))
+    .where(and(eq(racePlans.id, plan.id), eq(racePlans.name, plan.name),
+      // Reason: SQL 里 race_date = NULL 永远不成立,没有日期的计划要用 IS NULL,否则查到的结果存不进去。
+      plan.raceDate ? eq(racePlans.raceDate, plan.raceDate) : isNull(racePlans.raceDate)))
 }

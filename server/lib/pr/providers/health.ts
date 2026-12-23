@@ -1,4 +1,5 @@
 import { getHealthWindow, hasRecoveryReading, type HealthDailyMetricContext } from '../health'
+import { freshnessLine, getHealthFreshness, type HealthFreshness } from '../health-freshness'
 import { shanghaiDate } from '../shanghai-time'
 
 import type { ContextProvider } from './types'
@@ -16,6 +17,12 @@ function readings(metric: HealthDailyMetricContext): string {
   ].filter(Boolean).join('、')
 }
 
+/** 回合编排按它决定检查口径和要不要给「同步身体数据」按钮。 */
+export interface HealthBlockData {
+  hasHealth: boolean
+  freshness: HealthFreshness
+}
+
 /**
  * 最近身体数据:快照只带最新一天;趋势/前几天走自带的 query_health_daily 工具
  * (快照渲染迁自 chat.ts healthLine,工具迁自 tools.ts)。
@@ -26,17 +33,18 @@ export const healthProvider: ContextProvider = {
   load: async () => {
     const today = shanghaiDate()
     // 超过一周的读数不能当近况讲;更早的趋势让模型用工具查
-    const [latest] = await getHealthWindow(today, SNAPSHOT_DAYS)
+    const [[latest], freshness] = await Promise.all([getHealthWindow(today, SNAPSHOT_DAYS), getHealthFreshness(today)])
     const age = latest ? Math.round((Date.parse(today) - Date.parse(latest.date)) / 86_400_000) : 0
     return {
       key: 'health',
       title: '# 最近身体数据',
-      lines: latest
-        ? [
-            `- ${latest.date}${age > 0 ? `（${age} 天前的数据）` : '（今天）'}：${readings(latest)}`,
-          ]
-        : [`- 最近 ${SNAPSHOT_DAYS} 天没有身体数据`],
-      data: { hasHealth: Boolean(latest && hasRecoveryReading(latest)) },
+      lines: [
+        latest
+          ? `- ${latest.date}${age > 0 ? `（${age} 天前的数据）` : '（今天）'}：${readings(latest)}`
+          : `- 最近 ${SNAPSHOT_DAYS} 天没有身体数据`,
+        freshnessLine(freshness),
+      ],
+      data: { hasHealth: Boolean(latest && hasRecoveryReading(latest)), freshness } satisfies HealthBlockData,
     }
   },
   tools: [
@@ -55,8 +63,9 @@ export const healthProvider: ContextProvider = {
   executeTool: async (_name, rawInput) => {
     const input = (rawInput ?? {}) as Record<string, unknown>
     const days = Math.min(Math.max(Math.trunc(typeof input.days === 'number' ? input.days : 7), 1), 30)
-    const rows = await getHealthWindow(shanghaiDate(), days)
+    const [rows, freshness] = await Promise.all([getHealthWindow(shanghaiDate(), days), getHealthFreshness()])
     return JSON.stringify({
+      todayStatus: freshnessLine(freshness).slice(2),
       count: rows.length,
       days: rows.map(row => ({
         date: row.date,

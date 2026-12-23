@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 
 import AuthImage from './AuthImage'
 import Checklist from './Checklist'
+import HealthSyncAction from './HealthSyncAction'
 import { splitChecklist } from './tasklist'
 import { copyText } from './helpers'
 import { useIsDark } from './hooks'
@@ -25,6 +26,8 @@ interface Props {
   token: string | null
   onToggleThinking: (id: string) => void
   onRetry: (id: string) => void
+  /** 数据同步到了之后,把刚才那句再问一遍 */
+  onAskAgain: () => void
   onReloadHistory: () => void
 }
 
@@ -154,6 +157,11 @@ export default function MessageList(props: Props) {
                 ) : (
                   <Checklist key={`list-${k}`} items={seg.items} />
                 ),
+              )}
+
+              {/* 只给最后一条:更早的回复问的是当时的数据,再点没有意义 */}
+              {m.healthSync && !m.streaming && !sending && i === messages.length - 1 && (
+                <HealthSyncAction shortcut={m.healthSync.shortcut} onAskAgain={props.onAskAgain} />
               )}
 
               {blank && (

@@ -134,6 +134,7 @@ export function useThreadHistory(deps: Deps): ThreadHistory {
           role: m.role === 'assistant' ? 'assistant' : 'user',
           content: m.content,
           imageUrl: m.imageUrl ?? null,
+          healthSync: m.healthSync ?? null,
           status: 'sent' as const,
         }))
       return { ok: true, unauthorized: false, list }

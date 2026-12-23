@@ -1,10 +1,11 @@
 import { lookup } from 'node:dns/promises'
-import { request as httpRequest } from 'node:http'
-import { request as httpsRequest } from 'node:https'
 import { BlockList, isIP } from 'node:net'
+import { checkServerIdentity, type PeerCertificate } from 'node:tls'
 
 import { XMLParser } from 'fast-xml-parser'
 import { parseHTML } from 'linkedom'
+
+const MAX_PAGE_BYTES = 1_500_000
 
 const blocked = new BlockList()
 for (const [address, prefix] of [
@@ -22,38 +23,50 @@ export function publicWebUrl(raw: string): URL {
   return url
 }
 
+/**
+ * 直连指定 IP 取网页,证书仍按原域名核对。
+ *
+ * Reason: 固定 IP 是为了防止「检查时是公网地址、连接时被改解析到内网」。原来用
+ * https.request + 自定义 lookup,在 Bun 里会拿 IP 去核对证书,所有 https 网页都报
+ * ERR_TLS_CERT_ALTNAME_INVALID —— 线上赛事资料因此从没读成功过。Bun 的 fetch 允许
+ * 分别指定连接地址和证书域名(tls 选项不在标准 RequestInit 类型里,所以要断言)。
+ */
+export async function fetchPinned(url: URL, address: string, signal: AbortSignal): Promise<Response> {
+  const target = new URL(url)
+  target.hostname = address
+  return fetch(target, {
+    redirect: 'manual', signal,
+    headers: { Host: url.host, 'User-Agent': 'PR-Agent/0.1 (race information)', Accept: 'text/html,application/xml,text/xml,text/plain' },
+    ...(url.protocol === 'https:' ? { tls: {
+      serverName: url.hostname,
+      checkServerIdentity: (_host: string, certificate: PeerCertificate) => checkServerIdentity(url.hostname, certificate),
+    } } : {}),
+  } as RequestInit)
+}
+
+async function readLimited(response: Response): Promise<string> {
+  const chunks: Uint8Array[] = []
+  let bytes = 0
+  // 标准类型里 ReadableStream 还没有声明可异步遍历,运行时(Bun/Node)都支持
+  for await (const chunk of (response.body ?? []) as unknown as AsyncIterable<Uint8Array>) {
+    bytes += chunk.length
+    if (bytes > MAX_PAGE_BYTES) throw new Error('赛事资料页面过大')
+    chunks.push(chunk)
+  }
+  return Buffer.concat(chunks).toString('utf8')
+}
+
 /** 固定解析后的公开 IP;重定向逐次检查,并限制页面体积和总读取时间。 */
 export async function fetchPublicPage(raw: string, redirects = 0): Promise<{ url: string; body: string; contentType: string }> {
   const url = publicWebUrl(raw)
   const addresses = await lookup(url.hostname, { family: 4, all: true })
   if (!addresses.length || addresses.some(item => blocked.check(item.address))) throw new Error('资料地址未解析到公开网络')
-  const response = await new Promise<{ status: number; location?: string; body: string; contentType: string }>((resolve, reject) => {
-    const request = (url.protocol === 'https:' ? httpsRequest : httpRequest)(url, {
-      headers: { 'User-Agent': 'PR-Agent/0.1 (race information)', Accept: 'text/html,application/xml,text/xml,text/plain' },
-      lookup: (_hostname, options, callback) => options.all
-        ? callback(null, [addresses[0]]) : callback(null, addresses[0].address, 4),
-    }, res => {
-      const chunks: Buffer[] = []
-      let bytes = 0
-      res.on('data', (chunk: Buffer) => {
-        bytes += chunk.length
-        if (bytes > 1_500_000) request.destroy(new Error('赛事资料页面过大'))
-        else chunks.push(chunk)
-      })
-      res.on('error', reject)
-      res.on('end', () => resolve({
-        status: res.statusCode ?? 0, location: res.headers.location,
-        body: Buffer.concat(chunks).toString('utf8'), contentType: String(res.headers['content-type'] ?? ''),
-      }))
-    })
-    const timer = setTimeout(() => request.destroy(new Error('赛事资料请求超时')), 10_000)
-    request.on('close', () => clearTimeout(timer))
-    request.on('error', reject)
-    request.end()
-  })
-  if (response.status >= 300 && response.status < 400 && response.location && redirects < 3) return fetchPublicPage(new URL(response.location, url).href, redirects + 1)
+  const response = await fetchPinned(url, addresses[0].address, AbortSignal.timeout(10_000))
+  const location = response.headers.get('location')
+  if (response.status !== 200) await response.body?.cancel()
+  if (response.status >= 300 && response.status < 400 && location && redirects < 3) return fetchPublicPage(new URL(location, url).href, redirects + 1)
   if (response.status !== 200) throw new Error(`赛事资料 HTTP ${response.status}`)
-  return { url: url.href, body: response.body, contentType: response.contentType }
+  return { url: url.href, body: await readLimited(response), contentType: response.headers.get('content-type') ?? '' }
 }
 
 export interface RaceWebDocument {

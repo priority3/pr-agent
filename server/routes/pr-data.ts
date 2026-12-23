@@ -13,6 +13,7 @@
  *   GET    /api/pr/data/records/export.csv 导出 CSV(记录 + 分段两段)
  *   GET    /api/pr/data/records/:id        单条详情(含分段与 PR 点评)
  *   GET    /api/pr/data/account            访问设备 / 数据量 / 数据源
+ *   GET    /api/pr/data/health-status      今天的身体数据到了没有(只有字段名,不含读数)
  *   DELETE /api/pr/data/threads            清空全部对话
  */
 import { and, desc, eq, gte, inArray, sql } from 'drizzle-orm'
@@ -28,6 +29,7 @@ import {
   prChatDevices,
   splits,
 } from '@/lib/db/schema'
+import { getHealthFreshness } from '@/lib/pr/health-freshness'
 import { verifyChatDeviceToken } from '@/lib/pr/chat-access'
 import { withPrChatAuth } from '@/middleware/auth'
 
@@ -47,6 +49,9 @@ function csvCell(value: unknown): string {
   const s = String(value)
   return /[",\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s
 }
+
+// ── 身体数据到了没有(聊天页点完「同步身体数据」后轮询它) ──────────────────
+data.get('/health-status', withPrChatAuth, async c => c.json(await getHealthFreshness()))
 
 // ── 列表 ───────────────────────────────────────────────────────────────
 data.get('/records', withPrChatAuth, async c => {

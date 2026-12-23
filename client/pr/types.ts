@@ -14,6 +14,8 @@ export interface Msg {
   thinking?: string
   thinkingSeconds?: number
   thinkingOpen?: boolean
+  /** 手机今天还没上报身体数据:在这条回复下面给「同步身体数据」 */
+  healthSync?: HealthSync | null
   /** 该条 assistant 消息仍在流式接收中 */
   streaming?: boolean
   /** 工具调用提示(查数据中…),出正文后清除 */
@@ -22,6 +24,18 @@ export interface Msg {
   status?: 'sending' | 'sent' | 'failed'
   /** assistant 侧错误提示(服务端 4xx/5xx、流中断),用错误样式渲染 */
   error?: boolean
+}
+
+/** 要打开的 iOS 快捷指令 */
+export interface HealthSync {
+  shortcut: string
+}
+
+/** GET /api/pr/data/health-status */
+export interface HealthStatus {
+  receivedToday: boolean
+  /** 收到的字段名,如 ['睡眠', '步数'] */
+  received: string[]
 }
 
 export interface Thread {
@@ -46,6 +60,7 @@ export interface StreamPayload {
    * 前端据此进入一段较长的静默补拉窗口,把服务端随后写进本会话的消息显示出来。
    */
   activeWatch?: { kind: string } | null
+  healthSync?: HealthSync | null
 }
 
 /** GET /api/pr/chat 返回的消息行 */
@@ -54,6 +69,7 @@ export interface ServerMsg {
   role: string
   content: string
   imageUrl?: string | null
+  healthSync?: HealthSync | null
 }
 
 /** 训练记录列表项(/api/pr/data/records) */

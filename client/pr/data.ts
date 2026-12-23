@@ -49,6 +49,7 @@ async function request<T>(path: string): Promise<T> {
 
 export const fetchRecords = () => request<{ week: import('./types').WeekSummary; activities: import('./types').RecordItem[] }>('/api/pr/data/records')
 export const fetchRecord = (id: string) => request<import('./types').ActivityDetail>(`/api/pr/data/records/${encodeURIComponent(id)}`)
+export const fetchHealthStatus = () => request<import('./types').HealthStatus>('/api/pr/data/health-status')
 export const fetchAccount = () => request<import('./types').AccountInfo>('/api/pr/data/account')
 
 /** 清空全部对话(危险区)。返回删掉的会话数。 */

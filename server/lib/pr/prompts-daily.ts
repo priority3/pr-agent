@@ -2,7 +2,7 @@
  * 每日反思的 prompt 与兜底文案,自 prompts.ts 拆出(500 行红线)。
  */
 import type { DailyContext, RecentActivityContext } from './context'
-import type { HealthDailyMetricContext } from './health'
+import { RECOVERY_TEXT, type HealthDailyMetricContext } from './health'
 import { raceGoalSummary } from './race-goals'
 import { shanghaiClock, shanghaiDate, shiftDate, timeOfDayLabel } from './shanghai-time'
 
@@ -39,7 +39,7 @@ function formatMinutes(min: number | null) {
 export function sleepTrend(recentHealth: HealthDailyMetricContext[]): string | null {
   const nights = recentHealth.filter(item => item.sleepMinutes != null).slice(0, 7)
   return nights.length
-    ? nights.map(item => `${item.date} 睡${formatMinutes(item.sleepMinutes)}/${item.recoveryLabel}`).join('，')
+    ? nights.map(item => `${item.date} 睡${formatMinutes(item.sleepMinutes)}/恢复${RECOVERY_TEXT[item.recoveryLabel]}`).join('，')
     : null
 }
 
@@ -83,7 +83,7 @@ function healthLines(context: DailyContext, now: Date): string {
   const status = sleepStatus(context)
   return [
     status === 'read'
-      ? `- 昨晚睡 ${formatMinutes(h.sleepMinutes)}（深睡 ${formatMinutes(h.deepSleepMinutes)}、REM ${formatMinutes(h.remSleepMinutes)}），恢复 ${h.recoveryLabel}`
+      ? `- 昨晚睡 ${formatMinutes(h.sleepMinutes)}（深睡 ${formatMinutes(h.deepSleepMinutes)}、REM ${formatMinutes(h.remSleepMinutes)}），恢复${RECOVERY_TEXT[h.recoveryLabel]}`
       : null,
     status === 'missed' ? '- 昨晚没读到睡眠，前一晚还有。别编睡眠数字，可以顺口问一句是不是没戴表' : null,
     h.restingHr != null ? `- 静息心率 ${h.restingHr}` : null,

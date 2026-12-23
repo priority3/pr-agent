@@ -13,7 +13,7 @@ import {
 import { generateId } from '@/lib/utils'
 import { writeSnapshot } from './chat-background'
 
-import { getRecoveryWindow } from './health'
+import { getRecoveryWindow, RECOVERY_TEXT } from './health'
 import { getRecentLifeEvents } from './life-events'
 import { listContextMemories, projectFriendProfile } from './memory'
 import { getRaceGoalContext, nextRaceGoal } from './race-goals'
@@ -170,7 +170,7 @@ function buildWeeklyReviewContent(context: WeeklyContext) {
     ? `离 **${latestGoal.name}** 还有 ${latestGoal.daysUntilRace} 天，这周的训练可以继续围绕这个目标做连续性建设。`
     : '这周还没有明确 active 比赛目标，复盘先以训练连续性和恢复状态为主。'
   const healthText = latestHealth?.sleepMinutes != null
-    ? `最近恢复记录里，${latestHealth.date} 的状态是 **${latestHealth.recoveryLabel}**，睡眠 ${latestHealth.sleepMinutes} 分钟。`
+    ? `最近恢复记录里，${latestHealth.date} 的恢复状态**${RECOVERY_TEXT[latestHealth.recoveryLabel]}**，睡眠 ${latestHealth.sleepMinutes} 分钟。`
     : '恢复数据暂时还少，所以这周不硬判断睡眠或 HRV 趋势。'
   const feedbackText = feedback
     ? `你本周补过主观反馈：${[feedback.rpe ? `RPE ${feedback.rpe}/10` : null, feedback.mood, feedback.note].filter(Boolean).join('，')}。`

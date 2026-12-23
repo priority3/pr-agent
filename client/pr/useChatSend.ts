@@ -188,7 +188,8 @@ export function useChatSend(deps: Deps) {
           // 同步比查询慢一个量级(要打外部 API),沿用「查数据中」会让人以为卡住了。
           const note = data.name === 'sync_activities' ? '同步数据中…'
             : data.name === 'extract_race_plans' ? '整理赛事计划中…'
-              : data.name === 'query_race_details' ? '查证赛事资料中…' : '查数据中…'
+              : data.name === 'query_race_details' ? '查证赛事资料中…'
+                : data.name === 'web_search' ? '联网搜索中…' : '查数据中…'
           patchAssistant(m => ({ ...m, toolNote: note }))
         } else if (event === 'text_reset') {
           patchAssistant(m => ({ ...m, content: '', thinkingSeconds: undefined }))

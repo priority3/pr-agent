@@ -491,6 +491,8 @@ export async function runPiLoop(
   const useTools = Boolean(call.tools.length && call.executeTool)
   // 共享计数：subscribe 的 tool_execution_start 递增，customTools.execute 读它做熔断。
   const loopState = { toolRound: 0 }
+  /** toolCallId → 调用参数。 */
+  const toolArgs = new Map<string, unknown>()
   const bundle = await buildSession(call, gateway, model, useTools, loopState, runtimeOverride, onNativeEvent)
   const { session, dir } = bundle
 
@@ -540,16 +542,18 @@ export async function runPiLoop(
     }
     if (event.type === 'tool_execution_start') {
       loopState.toolRound++
+      toolArgs.set(event.toolCallId, event.args)
       resetStreamedText()
       call.onStream?.({ type: 'tool', name: event.toolName })
-      void writeEvent('tool.called', { name: event.toolName, turn: loopState.toolRound }, receipt.seq).catch(() => {})
+      void writeEvent('tool.called', { name: event.toolName, turn: loopState.toolRound, input: event.args }, receipt.seq).catch(() => {})
       return
     }
     if (event.type === 'tool_execution_end') {
       const resultText = textOf((event.result as { content?: unknown } | undefined)?.content)
       // onToolCall 保留原语义（不截断 600 字，事件里也不再 fire-and-forget 丢结果）
       try {
-        call.onToolCall?.(event.toolName, {}, resultText)
+        // 结束事件不带参数,用开始时记下的;写成空的话,下一轮就看不出上次查的是什么
+        call.onToolCall?.(event.toolName, toolArgs.get(event.toolCallId) ?? {}, resultText)
       } catch {
         /* 观察钩子不影响主流程 */
       }

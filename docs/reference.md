@@ -35,7 +35,7 @@
 | `GET /api/pr/persona` · `/persona/history` · `POST /persona/reproject` | 会话 | 数字分身投影(traits + 渲染清单)/ 特征变更史 / 手动重投影 |
 | `GET /api/pr/persona/live` | 会话 | 实时状态(代理 priority.me presence,30s 缓存,永不落库) |
 | `POST /api/pr/persona/ingest` | 会话 或 `LORE_INGEST_TOKEN` | pr-lore 采集投递(lore.capture.v1 → MemoryCurator 蒸馏为候选记忆) |
-| `GET·PUT /api/pr/settings` | 会话 | AI 网关运行时配置(白名单 8 键,密文落库,改完即生效免重启) |
+| `GET·PUT /api/pr/settings` | 会话 | AI 网关与联网搜索的运行时配置(白名单 9 键,密文落库,改完即生效免重启) |
 | `POST /api/pr/knowledge` | 会话 | 知识库文档导入(RAG) |
 | `POST /api/pr/feedback` | 会话 | 反馈事件 |
 | `GET /api/pr/data/health-status` | 设备令牌 | 今天的身体数据到了没有(只有日期和字段名,不含读数) |
@@ -77,6 +77,7 @@ curl -b /tmp/pr.cookie -X POST localhost:3030/api/pr/access/links \
 | 数据库 | `DATABASE_URL`(默认 `file:./data/pr.db`)、`DATABASE_AUTH_TOKEN`(远程 libsql 才需) |
 | 管理端 | `ADMIN_PASSWORD`、`ADMIN_SESSION_SECRET`(管理 API 鉴权,无内置界面)、`SETTINGS_ENCRYPTION_KEY` |
 | AI 网关 | `ANTHROPIC_API_KEY` / `_BASE_URL` / `_MODEL` / `_VISION_MODEL`;`OPENAI_API_KEY` / `_BASE_URL` / `_MODEL` / `_API_FORMAT`(这 8 键可被 `/api/pr/settings` 运行时覆盖,库内值优先) |
+| 联网搜索 | `BAIDU_SEARCH_API_KEY`(百度智能云千帆的 API Key;填了 PR 才有 `web_search` 工具,查比赛也改走它。同样可被 `/api/pr/settings` 运行时覆盖)、`TAVILY_API_KEY`(只用于查比赛的备选) |
 | 对话 | `PR_CHAT_MAX_TOKENS`、`PR_UPLOAD_DIR`、`PUBLIC_BASE_URL`(对话入口链接前缀;留空则给相对路径。访问令牌不走 env,见上「拿入口链接」) |
 | 记忆 | `PR_MEMORY_DECAY_DAYS`、`PR_MEMORY_RECONCILE_APPLY` |
 | 数字分身 | `PR_PERSONA_LLM`(`off` = 只跑确定性投影)、`PR_PRESENCE_URL`(实时状态上游,留空关闭)、`LORE_INGEST_TOKEN`(pr-lore 投递令牌) |
@@ -151,7 +152,7 @@ npm run eval -- --limit=5   # 行为评测小样本(详见 scripts/eval/README.m
 - **工具轮次耗尽时硬停**:用 `tool_choice: none` 在协议层禁止再调工具,而不是靠提示词"请你别调了"
   ——后者依赖模型配合,不同模型表现不一。
 - **记忆需确认**:新记忆一律候选态,用户确认或累计足够独立证据才转正。
-- **配置以 env 为基底,仅 AI 网关 8 键可运行时覆盖**:宿主面板改网关(url/key/model)免重启;
+- **配置以 env 为基底,仅 AI 网关 8 键和联网搜索密钥可运行时覆盖**:宿主面板改了免重启;
   鉴权与拓扑类键刻意排除在白名单外——库内数据被篡改也动不了鉴权与数据面。覆盖值
   aes-256-gcm 密文落库,备份链路(快照/实时复制)接触不到明文密钥。
 - **常跑地点靠推导,不靠设置项**:没有显式设置时,从最近有轨迹的户外活动起点按 0.02°(≈2 km)

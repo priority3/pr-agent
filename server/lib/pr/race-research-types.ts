@@ -16,6 +16,8 @@ export interface RaceResearch {
   status: 'partial' | 'verified' | 'unavailable' | 'failed' | 'pending'
   checkedAt: string
   query: string
+  /** 用哪个搜索源查的;换了更好的源,之前的「没找到」就不算数。 */
+  engine?: string
   reason: string | null
   fields: Record<RaceFieldKey, RaceResearchField>
   sources: Array<Omit<RaceWebDocument, 'text'> & { eventYear: number | null; eventQuote: string | null }>

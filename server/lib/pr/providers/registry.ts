@@ -17,6 +17,7 @@ import { memoryProvider } from './memory'
 import { profileProvider } from './profile'
 import { raceGoalsProvider } from './race-goals'
 import { syncProvider } from './sync'
+import { webSearchProvider } from './web-search'
 import type { ChatContextInput, ContextBlock, ContextProvider } from './types'
 
 export const PR_CONTEXT_PROVIDERS: ContextProvider[] = [
@@ -29,6 +30,7 @@ export const PR_CONTEXT_PROVIDERS: ContextProvider[] = [
   environmentProvider,
   // 只提供工具、不产出上下文区块(load 恒为 null),排在最后。
   syncProvider,
+  webSearchProvider,
 ]
 
 /** 单个 provider 的装配结果观测(写进 build_context 快照,接管原 discardedContext 语义)。 */
@@ -140,9 +142,11 @@ export async function loadContextBlocks(
   return { blocks: assembly.blocks, outcomes: assembly.outcomes }
 }
 
-/** 所有 provider 自带工具的聚合清单(给模型)。 */
-export function providerTools(): PrModelToolSpec[] {
-  return PR_CONTEXT_PROVIDERS.flatMap(provider => provider.tools ?? [])
+/** 所有 provider 自带工具的聚合清单(给模型);此刻用不了的不列,免得模型答应下来又做不到。 */
+export async function providerTools(): Promise<PrModelToolSpec[]> {
+  const lists = await Promise.all(PR_CONTEXT_PROVIDERS.map(async provider =>
+    (await provider.available?.().catch(() => false)) === false ? [] : provider.tools ?? []))
+  return lists.flat()
 }
 
 /** 按工具名路由到所属 provider 执行;未知工具返回错误 JSON(让模型能继续)。 */

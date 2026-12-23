@@ -34,6 +34,11 @@ export interface HealthDailyMetricContext {
   recoveryLabel: 'good' | 'okay' | 'poor' | 'unknown'
 }
 
+/** 恢复评级的中文说法。给模型的文字一律用它,写英文的话模型会原样说给他听(「恢复评级 poor」)。 */
+export const RECOVERY_TEXT: Record<HealthDailyMetricContext['recoveryLabel'], string> = {
+  good: '不错', okay: '一般', poor: '较差', unknown: '未知',
+}
+
 function recoveryLabel(input: {
   sleepMinutes: number | null
   hrv: number | null

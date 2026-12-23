@@ -32,6 +32,7 @@ import type { HealthBlockData } from './providers/health'
 import { executeProviderTool, loadContextBlocks, providerTools } from './providers/registry'
 import { runInChatTurn, type ChatTurnContext } from './chat-turn'
 import type { KnowledgeContext } from './rag'
+import { shanghaiClock } from './shanghai-time'
 import { readImageUpload, uploadNameFromUrl } from './uploads'
 import { prepareChatRacePlans, wasRaceLookedUp } from './chat-race-plans'
 import { lookedUpRaceDate } from './race-date-research'
@@ -251,6 +252,7 @@ async function chatWithPrInner(input: ChatWithPrInput, rootSpan: Span) {
       doNotAssume: profile?.doNotAssume ?? [],
       hasEnvironment: envData?.hasEnvironment ?? false,
       today: todayDate,
+      now: shanghaiClock(now),
     }
     /** 评审依据。赛事日期可能是这轮刚用工具查到的,那时背景块已经装配完,所以要重读一次。 */
     const evalContext = async (): Promise<ChatEvalContext> => {
@@ -260,17 +262,18 @@ async function chatWithPrInner(input: ChatWithPrInput, rootSpan: Span) {
         ...evalFacts,
         // 赛程自洽校验:把绝对日期带进 Evaluator,抓回复里自编的倒计时/周次/场次间隔。
         raceSchedule: plans.map(plan => ({ name: plan.name, city: plan.city, date: plan.raceDate ?? lookedUpRaceDate(plan.research) })),
-        raceLookupDone: lookedUp || wasRaceLookedUp(plans, input.message),
+        raceLookupDone: lookedUp || toolCalls.some(call => call.name === 'web_search') || wasRaceLookedUp(plans, input.message),
       }
     }
     // FriendPersona 带只读工具(providers 聚合):快照不够时自己查(每次调用写 tool_use 快照可回放)
     const toolCalls: Array<{ name: string; input: unknown; resultPreview?: string }> = []
-    const tools = providerTools()
+    const tools = await providerTools()
     // 条件注入:本轮真有赛事/同步能力时才把对应口径拼进提示词(常驻基座只留身份+口吻+通用边界)。
     // 依据取编排层已经拿到的东西,不额外查库。
     const systemPrompt = buildChatSystemPrompt({
       hasRace: (goalData?.plans?.length ?? 0) > 0 || Boolean(racePlanResult),
       hasSync: tools.some(tool => tool.name === 'sync_activities'),
+      hasWebSearch: tools.some(tool => tool.name === 'web_search'),
     })
     const modelOpts = {
       maxTokens: CHAT_MAX_TOKENS,

@@ -1,4 +1,4 @@
-import { getHealthWindow, hasRecoveryReading, type HealthDailyMetricContext } from '../health'
+import { getHealthWindow, hasRecoveryReading, RECOVERY_TEXT, type HealthDailyMetricContext } from '../health'
 import { freshnessLine, getHealthFreshness, type HealthFreshness } from '../health-freshness'
 import { shanghaiDate } from '../shanghai-time'
 
@@ -9,7 +9,7 @@ const SNAPSHOT_DAYS = 7
 /** 只列有读数的项;没戴表时只剩步数,别摆一排「-」让模型去追问。 */
 function readings(metric: HealthDailyMetricContext): string {
   return [
-    metric.sleepMinutes != null ? `睡 ${metric.sleepMinutes} 分、恢复 ${metric.recoveryLabel}` : null,
+    metric.sleepMinutes != null ? `睡 ${metric.sleepMinutes} 分、恢复${RECOVERY_TEXT[metric.recoveryLabel]}` : null,
     metric.restingHr != null ? `静息心率 ${metric.restingHr}` : null,
     metric.hrv != null ? `HRV ${metric.hrv}` : null,
     metric.steps != null ? `步数 ${metric.steps}` : null,
@@ -73,7 +73,7 @@ export const healthProvider: ContextProvider = {
         hrv: row.hrv,
         restingHr: row.restingHr,
         steps: row.steps,
-        recovery: row.recoveryLabel,
+        recovery: RECOVERY_TEXT[row.recoveryLabel],
       })),
     })
   },

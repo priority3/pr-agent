@@ -1,6 +1,6 @@
 /**
  * 运行时配置 API(管理端点;宿主「配置管理」面板经代理消费)。
- * 仅覆盖 AI 网关白名单键;读取永不返回密钥明文(见 runtime-overrides.ts)。
+ * 仅覆盖白名单键(AI 网关、搜索密钥);读取永不返回密钥明文(见 runtime-overrides.ts)。
  */
 import { Hono } from 'hono'
 

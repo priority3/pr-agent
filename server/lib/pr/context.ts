@@ -11,7 +11,7 @@ import {
 import { getActivitiesDb } from '@/lib/db/client'
 import { activities } from '@/lib/db/schema'
 
-import { getHealthWindow, getRecoveryWindow, type HealthDailyMetricContext } from './health'
+import { getHealthWindow, getRecoveryWindow, RECOVERY_TEXT, type HealthDailyMetricContext } from './health'
 import { listSubjectiveFeedbackForActivity, type SubjectiveFeedbackContext } from './feedback'
 import { getRaceGoalContext, type RaceGoalContext } from './race-goals'
 import { retrieveKnowledge, type KnowledgeContext } from './rag'
@@ -212,7 +212,7 @@ async function buildTrainingHabitSignals(input: {
         {
           source: 'health_daily_metrics',
           refId: latestHealth.id,
-          quote: `${latestHealth.date} 恢复状态 ${latestHealth.recoveryLabel}`,
+          quote: `${latestHealth.date} 恢复状态${RECOVERY_TEXT[latestHealth.recoveryLabel]}`,
           createdAt: latestHealth.date,
         },
         {

@@ -1,8 +1,8 @@
 /**
- * 运行时配置覆盖:AI 网关(url/key/model)从宿主面板可改、即时生效、免重启。
+ * 运行时配置覆盖:AI 网关(url/key/model)和联网搜索密钥从宿主面板可改、即时生效、免重启。
  *
  * 边界(与「配置全部来自 env」原则的妥协点,刻意收窄):
- * - **白名单硬编码**:只有 AI 网关 8 键可覆盖。鉴权类(ADMIN 系、HEALTH_IMPORT_TOKEN、
+ * - **白名单硬编码**:只有 AI 网关 8 键和搜索密钥可覆盖。鉴权类(ADMIN 系、HEALTH_IMPORT_TOKEN、
  *   LORE_INGEST_TOKEN)与拓扑类(DATABASE_URL)永远只认 env——库内数据被篡改
  *   也动不了鉴权与数据面。
  * - **密文落库**(crypto.encryptValue):业务库会被快照/实时复制到对象存储,
@@ -26,11 +26,13 @@ export const OVERRIDABLE_KEYS = [
   'OPENAI_BASE_URL',
   'OPENAI_MODEL',
   'OPENAI_API_FORMAT',
+  // 百度千帆的 API Key,填了 PR 才有联网搜索(见 lib/pr/web-search.ts)
+  'BAIDU_SEARCH_API_KEY',
 ] as const
 export type OverridableKey = (typeof OVERRIDABLE_KEYS)[number]
 
 /** 值含密钥语义的键(读取接口只回尾 4 位预览,不回明文)。 */
-const SECRET_KEYS = new Set<OverridableKey>(['ANTHROPIC_API_KEY', 'OPENAI_API_KEY'])
+const SECRET_KEYS = new Set<OverridableKey>(['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'BAIDU_SEARCH_API_KEY'])
 
 export function isOverridableKey(key: string): key is OverridableKey {
   return (OVERRIDABLE_KEYS as readonly string[]).includes(key)

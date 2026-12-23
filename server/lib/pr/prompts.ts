@@ -1,3 +1,4 @@
+import { RECOVERY_TEXT } from './health'
 import type { DailyContext, PrContext, RecentActivityContext } from './context'
 import { recentActivityLine, sleepTrend } from './prompts-daily'
 import { nextRaceGoal, raceGoalSummary } from './race-goals'
@@ -98,7 +99,7 @@ ${healthDailyMetrics
       metric.remSleepMinutes != null ? `REM ${metric.remSleepMinutes} 分钟` : null,
       metric.hrv != null ? `HRV ${metric.hrv}` : null,
       metric.restingHr != null ? `静息心率 ${metric.restingHr}` : null,
-      `恢复状态 ${metric.recoveryLabel}`,
+      `恢复状态${RECOVERY_TEXT[metric.recoveryLabel]}`,
     ].filter(Boolean)
     return `- ${pieces.join('，')}（来源：${metric.source}）`
   })
@@ -185,7 +186,7 @@ export function buildRuleBasedPrReview(context: PrContext) {
     ? `当前更近的比赛目标是 ${latestGoal.name}，还有 ${latestGoal.daysUntilRace} 天。`
     : ''
   const healthText = latestHealth?.sleepMinutes != null
-    ? `最近恢复数据里，${latestHealth.date} 的状态是 ${latestHealth.recoveryLabel}，睡眠 ${latestHealth.sleepMinutes} 分钟。`
+    ? `最近恢复数据里，${latestHealth.date} 的恢复状态${RECOVERY_TEXT[latestHealth.recoveryLabel]}，睡眠 ${latestHealth.sleepMinutes} 分钟。`
     : ''
   const feedbackText = latestFeedback
     ? `你补充的主观反馈是 ${[

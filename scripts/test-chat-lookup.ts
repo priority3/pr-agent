@@ -84,7 +84,7 @@ const page = (url: string, text: string, authority: 'official' | 'unverified' = 
 const QUOTE = `${nextYear}眉山仁寿半程马拉松将于${nextYear}年2月28日在仁寿体育场鸣枪开跑`
 const NEWS = page('https://news.example.com/a', `【赛事快讯】${QUOTE}。报名时间为${nextYear}年1月5日。`)
 const dateDeps = (documents: Array<ReturnType<typeof page>>, sources: unknown[], calls = { model: 0, queries: [] as string[] }) => ({
-  search: async (query: string) => { calls.queries.push(query); return documents.map(document => document.url) },
+  search: async (query: string) => { calls.queries.push(query); return documents.map(document => ({ url: document.url })) },
   read: async (url: string) => documents.find(document => document.url === url)!,
   model: async () => { calls.model++; return { content: JSON.stringify({ sources }), model: 'fixture', provider: 'claude' as const } },
 })

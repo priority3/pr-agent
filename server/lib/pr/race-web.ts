@@ -5,6 +5,8 @@ import { checkServerIdentity, type PeerCertificate } from 'node:tls'
 import { XMLParser } from 'fast-xml-parser'
 import { parseHTML } from 'linkedom'
 
+import { isWebSearchConfigured, searchWeb } from './web-search'
+
 const MAX_PAGE_BYTES = 1_500_000
 
 const blocked = new BlockList()
@@ -93,8 +95,24 @@ export async function readRaceWebDocument(url: string): Promise<RaceWebDocument>
   return { url: page.url, title, text: text.slice(0, 22000), fetchedAt: new Date().toISOString(), authority: officialHost(new URL(page.url).hostname) ? 'official' : 'unverified' }
 }
 
-export async function searchRaceWeb(query: string): Promise<string[]> {
-  if (process.env.TAVILY_API_KEY) {
+/** 搜到的一条网页;百度会直接带回原文片段,页面打不开时可以用它。 */
+export interface RaceSearchHit {
+  url: string
+  title?: string
+  text?: string
+}
+
+/** 现在用的是哪个搜索源。 */
+export async function raceSearchEngine(): Promise<'baidu' | 'tavily' | 'bing'> {
+  if (await isWebSearchConfigured()) return 'baidu'
+  return process.env.TAVILY_API_KEY ? 'tavily' : 'bing'
+}
+
+/** 有百度密钥用百度(国内小比赛收得最全),其次 Tavily,都没有才用 Bing RSS。 */
+export async function searchRaceWeb(query: string): Promise<RaceSearchHit[]> {
+  const engine = await raceSearchEngine()
+  if (engine === 'baidu') return searchWeb(query, { limit: 12 })
+  if (engine === 'tavily') {
     const response = await fetch('https://api.tavily.com/search', {
       method: 'POST', signal: AbortSignal.timeout(12_000),
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${process.env.TAVILY_API_KEY}` },
@@ -102,7 +120,7 @@ export async function searchRaceWeb(query: string): Promise<string[]> {
     })
     if (!response.ok) throw new Error(`赛事搜索 HTTP ${response.status}`)
     const result = await response.json() as { results?: Array<{ url?: string }> }
-    return (result.results ?? []).flatMap(item => typeof item.url === 'string' ? [item.url] : [])
+    return (result.results ?? []).flatMap(item => typeof item.url === 'string' ? [{ url: item.url }] : [])
   }
   const url = new URL('https://www.bing.com/search')
   url.searchParams.set('format', 'rss')
@@ -116,5 +134,5 @@ export async function searchRaceWeb(query: string): Promise<string[]> {
   const entries = parsed?.rss?.channel?.item
   if (!entries) throw new Error('赛事搜索没有返回可解析的结果')
   const items = Array.isArray(entries) ? entries : [entries]
-  return items.flatMap((item: { link?: unknown }) => typeof item.link === 'string' ? [item.link] : []).slice(0, 6)
+  return items.flatMap((item: { link?: unknown }) => typeof item.link === 'string' ? [{ url: item.link }] : []).slice(0, 6)
 }

@@ -19,14 +19,29 @@ export interface ChatEvalContext {
   today?: string
   /** 已保存赛程的绝对日期;用于抓回复里自己编的倒计时/周次/场次间隔。 */
   raceSchedule?: Array<{ name: string; city?: string | null; date: string | null }>
+  /** 现在几点(Asia/Shanghai,HH:mm)。 */
+  now?: string
   /** 他问的比赛,这轮(或缓存期内)有没有真的联网查过。 */
   raceLookupDone?: boolean
 }
 
+const NOT_YET = '(?:还没|还未|尚未|没有|没|未)(?:有)?(?:正式|对外)?(?:在[^，。]{1,8}?)?(?:公布|发布|官宣|公开|定)'
+
 /** 断言官方没公布。「不代表官方没公布」「不清楚官方公布没有」不算。 */
 function claimsUnpublished(clause: string): boolean {
-  return /(?:官方|组委会|主办方)[^，。]{0,8}?(?:还没|还未|尚未|没有|没|未)(?:有)?(?:正式|对外)?(?:公布|发布|官宣|公开|定)/.test(clause)
-    && !/不代表|不等于|不说明|不能说|不确定|不清楚|不知道|是不是|有没有|可能|也许/.test(clause)
+  return new RegExp(`(?:官方|组委会|主办方|日期|时间|赛历)[^，。]{0,8}?${NOT_YET}`).test(clause)
+    && !/不代表|不等于|不说明|不能说|不确定|不清楚|不知道|是不是|有没有/.test(clause)
+}
+
+/**
+ * 过了中午还安排「今天上午」的事。背景里写着现在几点,模型照样会说错
+ * (线上:下午两点半建议「上午能补觉就补半小时」)。
+ */
+function plansPastMorning(content: string, now: string | undefined): boolean {
+  if (!now || Number(now.slice(0, 2)) < 12) return false
+  return content.split(/[，,。！!；;\n]/).some(clause =>
+    /(?:上午|早上|早晨|清晨)(?:还|要是|如果|再)?(?:能|可以|先|抽空|找个?时间|补|去)/.test(clause)
+    && !/明|后天|昨|前天|每|周|平时|以后|下次|改天|习惯/.test(clause))
 }
 
 /** 在问某场将来的比赛是哪天。问自己以前跑过的不算,那个查运动记录就行。 */
@@ -179,10 +194,14 @@ export function evaluateChatReply(content: string, ctx: ChatEvalContext): Evalua
     warnings.push('race_lookup_skipped')
   }
   // 没搜到就说成「官方还没公布」。真实模型上出现过,而那场其实一个月前就官宣了
-  if (asksRaceDate(ctx.userMessage ?? '') && content.split(/[，,。！!；;\n]/).some(claimsUnpublished)) {
+  // 追问「你为啥查不到」时也一样,所以只要有日期待确认的比赛,就拦「日期还没公布」这种话
+  const undated = (ctx.raceSchedule ?? []).some(race => !race.date)
+  const asking = asksRaceDate(ctx.userMessage ?? '')
+  if ((asking || undated) && content.split(/[，,。！!；;\n]/).some(clause => claimsUnpublished(clause) && (asking || /日期|时间|哪天|赛历/.test(clause)))) {
     warnings.push('race_unpublished_claim')
   }
   checkImplausibleUnits(content, warnings)
+  if (plansPastMorning(content, ctx.now)) warnings.push('time_of_day_mismatch')
   return { passed: warnings.length === 0, warnings }
 }
 

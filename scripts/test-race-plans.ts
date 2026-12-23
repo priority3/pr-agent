@@ -121,7 +121,7 @@ try {
   })
   let calls = 0
   const deps = {
-    search: async () => [document.url], read: async () => document,
+    search: async () => [{ url: document.url }], read: async () => document,
     model: async () => { calls++; return { content: JSON.stringify({ sources: [source] }), model: 'fixture', provider: 'claude' as const } },
   }
   await researchRacePlan(saved[0].id, {}, deps)

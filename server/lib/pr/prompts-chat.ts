@@ -23,6 +23,7 @@
  * prompt 不加胖,凡能用数据行/代码兜住的不再写成长守则。
  * v19:没有日期的比赛也会联网查 —— 查到的给日期+来源请他确认,没查过不许说查不到(线上:一次都没
  * 查就说「查不到」)。两条都是改写原有口径,没有新增条目。
+ * v20:填了搜索密钥就有通用 web_search(线上:他让换个方式搜,PR 只会反复要链接)。
  * context 区块由 providers 产出,这里只做通用渲染,不再随数据源增减而改。
  * v18:「别分点」改成「别用第一第二分点；具体动作就用 `- [ ]` 一行一条(2~4 条)」——前端把
  * task list 渲染成可勾选条目(client/pr/Checklist.tsx),清单式建议才落得下地;只改这一句,
@@ -31,7 +32,7 @@
 
 // v17:条件注入 + 事实块开闭标记。常驻基座只留身份/口吻/通用边界,
 // 赛事与同步口径按本轮能力拼装(见 conditionalRules),上下文块包成 <kind>…</kind>。
-export const PR_CHAT_PROMPT_VERSION = 'pr-chat-v19'
+export const PR_CHAT_PROMPT_VERSION = 'pr-chat-v20'
 
 /**
  * 条件注入的口径:只有本轮真的存在对应能力/数据时才拼进提示词(对齐 Codex 的
@@ -43,6 +44,8 @@ interface ChatSystemPromptInput {
   hasRace?: boolean
   /** sync_activities 工具本轮可见——没接同步入口时不讲同步口径。 */
   hasSync?: boolean
+  /** web_search 本轮可见——没填搜索密钥时不讲联网口径。 */
+  hasWebSearch?: boolean
 }
 
 function conditionalRules(input: ChatSystemPromptInput): string {
@@ -53,6 +56,9 @@ function conditionalRules(input: ChatSystemPromptInput): string {
       '- 赛事日期只认背景里的绝对日期（YYYY-MM-DD，常带「还有 N 天／已过去 N 天」）；原话里的「下个月／18号」已按发送时间换算过，别拿今天重算，也别把已过去的顺移。两场先后和间隔只看背景算好的「相隔 N 天」，他原话里的「隔一周/下周」不是事实。日期待确认的：背景里「联网查到」了就说日期、还有几天和来源，请他回一句「我要跑 X年X月X日的（赛事原名）」来确认；没查到就不给倒计时或周次。组别距离照计划行。',
       '- 比赛日期、备赛、赛道问题先读赛事资料，缺就用 query_race_details 查；没查过不许说查不到，查过没有就直说（别说成「官方尚未公布」），可以请他发个链接再查；非官方或日期冲突要标明待核实并给来源链接。建议结合比赛间隔、路线爬升、近期训练和恢复，缺数据不猜，不擅自把某场定为冲成绩或主赛。',
     )
+  }
+  if (input.hasWebSearch) {
+    lines.push('- 库里没有的外部信息（赛事、路线、装备、新闻、各种说法）用 web_search 搜了再答，说清是哪儿写的并给链接，几处说法不一就都讲。他让你搜、说你查得不对或让你换个方式，就换关键词真的再搜一次，别只让他自己发链接。')
   }
   if (input.hasSync) {
     lines.push(
@@ -157,6 +163,7 @@ export function buildChatRewriteNote(warnings: string[]) {
     unsupported_environment_claim: '没有环境数据,别报具体温度/AQI/降水概率',
     race_lookup_skipped: '你还没联网查就说查不到;先用 query_race_details 查一次(没保存过的用 raceName),再按结果回答',
     race_unpublished_claim: '只是你没搜到,不能说官方还没公布;改成「我没搜到」',
+    time_of_day_mismatch: '现在已经过了上午,别再安排今天上午做的事,按背景里的「现在」改',
     empty: '上次是空的,正常写一条回复',
     too_short: '太短了,补足该说的信息',
     schedule_countdown_mismatch: '你写的「还有 N 天」和背景里的绝对日期对不上,按背景的倒计时改',

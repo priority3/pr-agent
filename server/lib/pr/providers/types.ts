@@ -48,6 +48,8 @@ export interface ContextProvider {
   /** 省略 = 每轮装配;给出 = 启发式命中才装配(token 压力出现前先都省略)。 */
   relevant?: (input: ChatContextInput) => boolean
   load: (input: ChatContextInput) => Promise<ContextBlock | null>
+  /** 工具此刻能不能用(比如要先在后台填密钥);省略 = 能用。不能用时模型看不到它的工具。 */
+  available?: () => Promise<boolean>
   /** 该维度自带的深查工具,由 registry 聚合进模型工具清单。 */
   tools?: PrModelToolSpec[]
   /** 工具执行体;返回给模型的 JSON 字符串(出错也返回 JSON)。 */

@@ -5,7 +5,7 @@ import { raceDateTask } from './race-date-research'
 import { shanghaiDate } from './race-plan-extraction'
 import { getRacePlan, saveRaceResearch, type RacePlan } from './race-plans'
 import { emptyRaceResearch, RACE_FIELDS, type RaceFieldKey, type RaceResearch, type ResearchStatus } from './race-research-types'
-import { readRaceWebDocument, searchRaceWeb, type RaceWebDocument } from './race-web'
+import { raceSearchEngine, readRaceWebDocument, searchRaceWeb, type RaceSearchHit, type RaceWebDocument } from './race-web'
 
 export * from './race-research-types'
 
@@ -20,7 +20,7 @@ const sourceSchema = z.object({
 })
 const compact = (text: string) => text.replace(/\s/g, '')
 
-/** 数值/路线来自正文中的原句;搜索摘要和模型自行生成的资料不能晋升为核验事实。 */
+/** 数值/路线来自网页原句;模型自行生成的资料不能晋升为核验事实。 */
 export function validateRaceResearch(raw: unknown, plan: RacePlan, documents: RaceWebDocument[]): RaceResearch {
   const parsed = z.object({ sources: z.array(z.unknown()).max(12) }).parse(raw)
   const research = emptyRaceResearch('未找到同年份、同组别的可核验资料')
@@ -101,12 +101,25 @@ function detailTask(plan: RacePlan): ResearchTask {
   }
 }
 
+/** 去重后最多读 6 个;片段里就提到这场比赛的排前面,免得名额被无关网页占掉。 */
+function pickHits(hits: RaceSearchHit[], task: ResearchTask): RaceSearchHit[] {
+  const unique = [...new Map(hits.map(hit => [hit.url, hit])).values()]
+  const score = (hit: RaceSearchHit) => Number(Boolean(hit.text && task.relevant?.({ url: hit.url, title: hit.title ?? '', text: hit.text, fetchedAt: '', authority: 'unverified' })))
+  return unique.sort((a, b) => score(b) - score(a)).slice(0, 6)
+}
+
 async function runResearch(task: ResearchTask, sourceUrls: string[] | undefined, deps: ResearchDependencies): Promise<RaceResearch> {
   let research: RaceResearch
   try {
-    const urls = [...new Set(sourceUrls?.length ? sourceUrls : await deps.search(task.query))].slice(0, 6)
-    const fetched = await Promise.allSettled(urls.map(url => deps.read(url)))
-    const readable = fetched.flatMap(result => result.status === 'fulfilled' ? [result.value] : [])
+    const hits = sourceUrls?.length ? sourceUrls.map(url => ({ url }) as RaceSearchHit) : await deps.search(task.query)
+    const urls = pickHits(hits, task)
+    const fetched = await Promise.allSettled(urls.map(hit => deps.read(hit.url)))
+    // 有的网页要登录或拦机器(知乎、公众号),读不到就用搜索带回的原文片段,但不当官方来源。
+    const readable = fetched.flatMap((result, index): RaceWebDocument[] => {
+      if (result.status === 'fulfilled') return [result.value]
+      const { url, title, text } = urls[index]
+      return text && text.length >= 60 ? [{ url, title: title ?? '', text, fetchedAt: new Date().toISOString(), authority: 'unverified' }] : []
+    })
     const documents = task.relevant ? readable.filter(task.relevant) : readable
     if (!readable.length) {
       research = emptyRaceResearch(urls.length ? '资料页无法读取，不能判断是否已经公布' : '搜索未找到资料，不能据此断定尚未公布', urls.length ? 'failed' : 'unavailable')
@@ -134,10 +147,12 @@ export async function researchRacePlan(id: string, options: { force?: boolean; s
     if (plan.raceDate && !plan.distanceMeters) return emptyRaceResearch('组别待确认，暂不关联外部赛事资料', 'pending')
     const cache = plan.research
     const ttl = cache?.status === 'failed' ? 5 * 60_000 : 24 * 60 * 60_000
-    if (!options.force && !options.sourceUrls?.length && cache && Date.now() - Date.parse(cache.checkedAt) < ttl) return cache
+    const engine = await raceSearchEngine()
+    const outdated = cache?.status === 'unavailable' && cache.engine !== engine
+    if (!options.force && !options.sourceUrls?.length && cache && !outdated && Date.now() - Date.parse(cache.checkedAt) < ttl) return cache
     // 没有日期就先查日期;路线这些资料要锁定到某一届才有意义,等日期定了再查。
     const task = plan.raceDate ? detailTask(plan) : raceDateTask(plan, shanghaiDate(new Date()))
-    let research = await runResearch(task, options.sourceUrls, deps)
+    let research: RaceResearch = { ...await runResearch(task, options.sourceUrls, deps), engine }
     // 临时查询故障不能抹掉先前已保存的来源和资料。
     if (research.status === 'failed' && cache?.sources.length) research = { ...cache, status: 'failed', checkedAt: research.checkedAt, reason: research.reason }
     await saveRaceResearch(plan, research)

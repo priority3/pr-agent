@@ -1,8 +1,8 @@
 /**
- * 运行时配置读取:env 为基底,AI 网关白名单键可被库内覆盖(runtime-overrides.ts)。
+ * 运行时配置读取:env 为基底,白名单键(AI 网关、搜索密钥)可被库内覆盖(runtime-overrides.ts)。
  *
  * Reason: 抽离时配置收敛为纯 env;后来宿主面板需要能改 AI 网关(url/key/model)
- * 且免重启,于是给**白名单 8 键**开了库内覆盖通路——鉴权/拓扑类键仍只认 env,
+ * 且免重启,于是给**白名单键**开了库内覆盖通路——鉴权/拓扑类键仍只认 env,
  * 见 runtime-overrides.ts 的边界说明。保持 getRuntimeSettings/getRuntimeSetting
  * 签名不变,存量调用方零改动。
  *

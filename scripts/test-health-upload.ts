@@ -11,7 +11,7 @@ import path from 'node:path'
 // 先覆盖环境再加载业务模块(它们在加载期就读 env)
 const directory = await mkdtemp(path.join(tmpdir(), 'pr-health-test-'))
 for (const key of Object.keys(process.env)) if (/^(ANTHROPIC|OPENAI|PR_|RUNPACEFLOW)/.test(key)) delete process.env[key]
-Object.assign(process.env, { DATABASE_URL: `file:${directory}/test.db`, PR_PERSONA_LLM: 'off', HEALTH_IMPORT_TOKEN: 'test-token' })
+Object.assign(process.env, { DATABASE_URL: `file:${directory}/test.db`, PR_PERSONA_LLM: 'off', HEALTH_IMPORT_TOKEN: 'test-token', PR_ADMIN_TOKEN: 'test-admin' })
 delete process.env.DATABASE_AUTH_TOKEN
 
 const { default: health } = await import('../server/routes/health')
@@ -117,6 +117,11 @@ try {
     await Promise.all([first, generateDailyReview({ date }), generateDailyReview({ date })])
     const rows = (await db.select().from(activityReviews)).filter(row => row.subjectId === date)
     assert.equal(rows.filter(row => row.isCurrent).length, 1)
+  })
+  await check('后台「手工补一天」带的是管理密钥,也能写进来', async () => {
+    const { status, data } = await post({ date: '2026-07-20', restingHr: 51 }, 'Bearer test-admin')
+    assert.equal(status, 200)
+    assert.deepEqual([data.metric.date, data.metric.restingHr], ['2026-07-20', 51])
   })
   await check('密钥没带或不对:401,并告诉手机怎么写', async () => {
     for (const authorization of [null, 'test-token', 'Bearer wrong']) {

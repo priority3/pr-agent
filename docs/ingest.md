@@ -1,6 +1,6 @@
 # 数据摄入
 
-两条入口,都不需要任何第三方账号。鉴权都是 **Bearer `HEALTH_IMPORT_TOKEN`**(或管理端会话 cookie)。
+两条入口,都不需要任何第三方账号。鉴权都是 **Bearer `HEALTH_IMPORT_TOKEN`**(或管理端会话 cookie;管理后台转发过来的请求用 `PR_ADMIN_TOKEN`)。
 
 ## 健康数据 — `POST /api/health/daily`
 

@@ -47,8 +47,8 @@
 | `GET /api/pr/data/records/:id/route` | 设备令牌 | 某次运动的路线坐标(国际标准坐标);没有轨迹返回 404 |
 | `GET /api/pr/data/health-status` | 设备令牌 | 今天的身体数据到了没有(只有日期和字段名,不含读数) |
 | `GET /api/health` | 公开 | 存活探针 |
-| `GET·POST /api/health/daily` | 会话 或 `HEALTH_IMPORT_TOKEN` | 健康指标查询 / 上报 |
-| `POST /api/activities/import` | 会话 或 `HEALTH_IMPORT_TOKEN` | 通用活动导入 |
+| `GET·POST /api/health/daily` | 会话 或 `PR_ADMIN_TOKEN`;POST 另认 `HEALTH_IMPORT_TOKEN` | 健康指标查询 / 上报 |
+| `POST /api/activities/import` | 会话、`HEALTH_IMPORT_TOKEN` 或 `PR_ADMIN_TOKEN` | 通用活动导入 |
 
 摄入两条的字段详见 [ingest.md](./ingest.md)。
 

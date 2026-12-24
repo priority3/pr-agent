@@ -2,7 +2,7 @@
  * 健康域路由。
  * GET  /api/health         公开存活探针(P4 再挂 scheduler 引导,本阶段仅返回 ok)。
  * GET  /api/health/daily   最近每日健康指标(admin 会话)。
- * POST /api/health/daily   Apple 健康快捷指令上报入口(admin 会话 或 Bearer HEALTH_IMPORT_TOKEN)。
+ * POST /api/health/daily   Apple 健康快捷指令上报入口(admin 会话 或 Bearer HEALTH_IMPORT_TOKEN / PR_ADMIN_TOKEN)。
  *
  * 移植自原仓 src/app/api/health/{route,daily/route}.ts;丢弃诊断用 connectivity(design 定弃)。
  */
@@ -26,7 +26,7 @@ health.get('/daily', withAuth, async c => {
   return c.json({ metrics })
 })
 
-// POST 接受 admin 会话或 HEALTH_IMPORT_TOKEN(外部上报端,如 iOS 快捷指令 / HealthKit)。
+// POST 接受 admin 会话、HEALTH_IMPORT_TOKEN(手机快捷指令)或 PR_ADMIN_TOKEN(后台手工补一天)。
 health.post('/daily', withHealthImportAuth, async c => {
   let body: Record<string, unknown>
   try {

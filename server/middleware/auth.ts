@@ -31,29 +31,31 @@ export function isAuthenticated(c: Context): boolean {
 }
 
 /**
- * admin 会话 或 Bearer <token> 二选一。上报设备(iOS 快捷指令)带不了会话 cookie,
+ * admin 会话 或 Bearer <token> 二选一,settingKeys 里任意一把对上就放行。上报设备(iOS 快捷指令)带不了会话 cookie,
  * 用共享 token 鉴权;管理端(宿主界面 / curl)走会话 cookie。token 读取失败不升级为 500
  * (降级到会话鉴权)。
  *
  * deniedHint:给设备端看的失败说明。上报是无人值守的,被拒时要在手机上看得懂、在日志里留痕。
  */
-function tokenOrSessionAuth(settingKey: string, logTag: string, deniedHint?: string): MiddlewareHandler {
+function tokenOrSessionAuth(settingKeys: string[], logTag: string, deniedHint?: string): MiddlewareHandler {
   return async (c, next) => {
-    let expectedToken = ''
-    try {
-      expectedToken = await getRuntimeSetting(settingKey)
-    } catch (error) {
-      console.warn(`[${logTag}] 读取 ${settingKey} 失败:`, (error as Error).message)
+    const expectedTokens: string[] = []
+    for (const settingKey of settingKeys) {
+      try {
+        const token = await getRuntimeSetting(settingKey)
+        if (token) expectedTokens.push(token)
+      } catch (error) {
+        console.warn(`[${logTag}] 读取 ${settingKey} 失败:`, (error as Error).message)
+      }
     }
 
     const providedToken = extractBearerToken(c.req.header('authorization') ?? null)
-    const tokenOk =
-      expectedToken.length > 0 && providedToken != null && safeEqual(providedToken, expectedToken)
+    const tokenOk = providedToken != null && expectedTokens.some(token => safeEqual(providedToken, token))
     const sessionOk = tokenOk ? false : isAuthenticated(c)
 
     if (!tokenOk && !sessionOk) {
       if (!deniedHint) return c.json({ error: 'Unauthorized' }, 401)
-      const reason = !expectedToken ? '服务端没配密钥' : providedToken == null ? '请求没带 Bearer 密钥' : '密钥不一致'
+      const reason = !expectedTokens.length ? '服务端没配密钥' : providedToken == null ? '请求没带 Bearer 密钥' : '密钥不一致'
       console.warn(`[${logTag}] 拒绝 ${c.req.method} ${c.req.path}:${reason}`)
       return c.json({ error: 'Unauthorized', message: deniedHint }, 401)
     }
@@ -90,9 +92,14 @@ export const withPrChatAuth: MiddlewareHandler = async (c, next) => {
   await next()
 }
 
-/** 健康数据上报:admin 会话 或 Bearer HEALTH_IMPORT_TOKEN。 */
+/**
+ * 健康数据上报:admin 会话、Bearer HEALTH_IMPORT_TOKEN(手机)或 Bearer PR_ADMIN_TOKEN(后台)。
+ *
+ * Reason: 后台的「手工补一天」由 runPaceFlow-admin 服务端转发过来,带的是管理 token。
+ * 只认上报 token 时它每次都被拒;管理 token 权限本来就更大,放行不扩大范围。
+ */
 export const withHealthImportAuth = tokenOrSessionAuth(
-  'HEALTH_IMPORT_TOKEN',
+  ['HEALTH_IMPORT_TOKEN', 'PR_ADMIN_TOKEN'],
   'health-import',
   '上报密钥不对或没带。请求头 Authorization 要写成「Bearer 密钥」，Bearer 后面有一个空格。',
 )
@@ -105,8 +112,8 @@ export const withHealthImportAuth = tokenOrSessionAuth(
  * 共享 token 通路,浏览器 / curl 直接登录本仓拿 cookie 的老路径同时保留。
  * 未配 PR_ADMIN_TOKEN 时行为与旧版完全一致(只认会话),不影响独立自部署。
  */
-export const withAuth = tokenOrSessionAuth('PR_ADMIN_TOKEN', 'pr-admin')
+export const withAuth = tokenOrSessionAuth(['PR_ADMIN_TOKEN'], 'pr-admin')
 
 /** pr-lore 采集投递:admin 会话 或 Bearer LORE_INGEST_TOKEN(lore webhook 用独立 token,不共用管理 token)。 */
-export const withLoreIngestAuth = tokenOrSessionAuth('LORE_INGEST_TOKEN', 'lore-ingest')
+export const withLoreIngestAuth = tokenOrSessionAuth(['LORE_INGEST_TOKEN'], 'lore-ingest')
 

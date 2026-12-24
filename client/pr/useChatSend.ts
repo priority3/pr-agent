@@ -101,10 +101,10 @@ export function useChatSend(deps: Deps) {
     const markUser = (status: Msg['status']) => commit(ms => ms.map(m => (m.id === userId ? { ...m, status } : m)))
     const pushError = (message: string) => commit(ms => [...ms, { id: newId(), role: 'assistant', content: message, error: true }])
     /** 没有流式气泡可打补丁时(非流式响应 / 没收到任何增量就 done)直接补一条完整回复 */
-    const pushReply = (content: string, healthSync: Msg['healthSync'] = null) => {
+    const pushReply = (content: string, extras: Pick<Msg, 'healthSync' | 'routeActivityIds'> = {}) => {
       const id = newId()
       replyId = id
-      commit(ms => [...ms, { id, role: 'assistant', content, healthSync }])
+      commit(ms => [...ms, { id, role: 'assistant', content, ...extras }])
     }
     const applyResult = (result: { threadId?: string }) => {
       if (result.threadId) replyThreadId = result.threadId
@@ -189,7 +189,8 @@ export function useChatSend(deps: Deps) {
           const note = data.name === 'sync_activities' ? '同步数据中…'
             : data.name === 'extract_race_plans' ? '整理赛事计划中…'
               : data.name === 'query_race_details' ? '查证赛事资料中…'
-                : data.name === 'web_search' ? '联网搜索中…' : '查数据中…'
+                : data.name === 'web_search' ? '联网搜索中…'
+                  : data.name === 'show_route_map' ? '画路线图中…' : '查数据中…'
           patchAssistant(m => ({ ...m, toolNote: note }))
         } else if (event === 'text_reset') {
           patchAssistant(m => ({ ...m, content: '', thinkingSeconds: undefined }))
@@ -207,7 +208,7 @@ export function useChatSend(deps: Deps) {
 
       if (result) {
         const answer = result.answer
-        const healthSync = result.healthSync ?? null
+        const extras = { healthSync: result.healthSync ?? null, routeActivityIds: result.routeActivityIds ?? [] }
         markUser('sent')
         if (assistantId) {
           patchAssistant(m => ({
@@ -216,10 +217,10 @@ export function useChatSend(deps: Deps) {
             toolNote: null,
             thinkingSeconds: m.thinkingSeconds ?? elapsed(),
             content: m.content || (answer ?? '(没有回复)'),
-            healthSync,
+            ...extras,
           }))
         } else {
-          pushReply(answer ?? '(没有回复)', healthSync)
+          pushReply(answer ?? '(没有回复)', extras)
         }
         applyResult(result)
         // 服务端登记了后续观察(如对话内同步):让外层继续盯着这个会话,别让结果落地了没人取。

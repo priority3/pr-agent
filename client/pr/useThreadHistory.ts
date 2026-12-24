@@ -135,6 +135,7 @@ export function useThreadHistory(deps: Deps): ThreadHistory {
           content: m.content,
           imageUrl: m.imageUrl ?? null,
           healthSync: m.healthSync ?? null,
+          routeActivityIds: m.routeActivityIds ?? [],
           status: 'sent' as const,
         }))
       return { ok: true, unauthorized: false, list }

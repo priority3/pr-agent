@@ -3,11 +3,11 @@ import { useCallback, useEffect, useState } from 'react'
 import Checklist from './Checklist'
 import { AuthError, fetchRecord } from './data'
 import { duration, fullDayLabel, km, pace } from './format'
-import { useIsDark } from './hooks'
 import MarkdownText from './MarkdownText'
 import PageShell, { PageError, PageSkeleton } from './PageShell'
 import { navigate } from './router'
 import { splitChecklist } from './tasklist'
+import { useIsDark } from './theme-mode'
 import type { ActivityDetail } from './types'
 
 type State =

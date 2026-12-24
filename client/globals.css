@@ -67,6 +67,15 @@
     @apply bg-background text-foreground antialiased;
   }
 
+  /* 页面外露出来的底色(下拉回弹、脚本加载前):和 pr/theme.tsx 深色的 --pr-bg 一致 */
+  html[data-pr-theme='dark'] {
+    color-scheme: dark;
+  }
+
+  html[data-pr-theme='dark'] body {
+    background: #0b0b0d;
+  }
+
   input,
   textarea,
   select {

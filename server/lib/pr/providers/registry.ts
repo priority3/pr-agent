@@ -16,6 +16,7 @@ import { knowledgeProvider } from './knowledge'
 import { memoryProvider } from './memory'
 import { profileProvider } from './profile'
 import { raceGoalsProvider } from './race-goals'
+import { routeMapProvider } from './route-map'
 import { syncProvider } from './sync'
 import { webSearchProvider } from './web-search'
 import type { ChatContextInput, ContextBlock, ContextProvider } from './types'
@@ -31,6 +32,7 @@ export const PR_CONTEXT_PROVIDERS: ContextProvider[] = [
   // 只提供工具、不产出上下文区块(load 恒为 null),排在最后。
   syncProvider,
   webSearchProvider,
+  routeMapProvider,
 ]
 
 /** 单个 provider 的装配结果观测(写进 build_context 快照,接管原 discardedContext 语义)。 */

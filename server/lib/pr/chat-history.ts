@@ -5,8 +5,8 @@ import type { PrModelMessage } from './model'
 
 /** 查过的结果多久内可以直接引用。 */
 const PRIOR_CALL_TTL_MS = 30 * 60_000
-/** 不复用的查询:身体数据他可能刚点了同步;搜索结果存的只是开头一截,而且他常会说「换个方式再搜」。 */
-const VOLATILE_TOOLS = new Set(['query_health_daily', 'sync_activities', 'web_search'])
+/** 不复用的查询:身体数据他可能刚点了同步;搜索结果存的只是开头一截,而且他常会说「换个方式再搜」;路线图挂在当时那条回复上,再要就得重新挂。 */
+const VOLATILE_TOOLS = new Set(['query_health_daily', 'sync_activities', 'web_search', 'show_route_map'])
 
 interface HistoryRow {
   role: string

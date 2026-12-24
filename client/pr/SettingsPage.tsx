@@ -4,6 +4,7 @@ import { AuthError, clearThreads, downloadCsv, fetchAccount } from './data'
 import { dayLabel, fullDayLabel } from './format'
 import PageShell, { PageError, PageSkeleton } from './PageShell'
 import { navigate } from './router'
+import { setThemeMode, THEME_MODES, useThemeMode } from './theme-mode'
 import type { AccountInfo } from './types'
 
 type State =
@@ -18,7 +19,7 @@ type State =
  * 刻意没有「每周汇总推送」「跑后主动点评」这类开关:背后没有任何定时任务读它们,
  * 开关一动只是让用户以为设置生效了 —— 那是假控件(skill 里的判据:答不出「这个世界
  * 是什么」的东西,放上去就是贴上去的)。这一页只放真实存在、真的能改的东西:
- * 能导出、能清空、能看到令牌何时失效。
+ * 能换主题、能导出、能清空、能看到令牌何时失效。
  */
 export default function SettingsPage() {
   const [state, setState] = useState<State>({ kind: 'loading' })
@@ -69,11 +70,15 @@ export default function SettingsPage() {
 
   return (
     <PageShell title="设置" onBack={() => navigate('#/records')}>
+      {/* 主题只存在这台设备上,不用等接口,没登录也能改 */}
+      <div className="pr-grp">外观</div>
+      <Row title="主题" action={<ThemePicker />} />
+
       {state.kind === 'loading' && <PageSkeleton />}
       {state.kind === 'auth' && <PageError message="访问已失效，请用新的链接重新进入。" />}
       {state.kind === 'error' && <PageError message={`没拉到设置：${state.message}`} onRetry={() => void load()} />}
       {state.kind === 'ready' && (
-        <div>
+        <>
           <div className="pr-grp">访问</div>
           <Row
             title="当前设备"
@@ -122,9 +127,22 @@ export default function SettingsPage() {
               {notice}
             </div>
           )}
-        </div>
+        </>
       )}
     </PageShell>
+  )
+}
+
+function ThemePicker() {
+  const mode = useThemeMode()
+  return (
+    <div className="pr-seg shrink-0" role="radiogroup" aria-label="主题">
+      {THEME_MODES.map(({ value, label }) => (
+        <button key={value} type="button" role="radio" aria-checked={mode === value} onClick={() => setThemeMode(value)}>
+          {label}
+        </button>
+      ))}
+    </div>
   )
 }
 

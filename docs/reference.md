@@ -6,6 +6,12 @@
 |---|---|
 | `/pr`(及 `/`) | H5 对话(手机优先)。`?t=<一次性令牌>` 进入 → 兑换成设备令牌存 localStorage |
 
+主题在「训练记录 → 设置 → 外观」里选(跟随系统 / 浅色 / 深色),存在浏览器本地,每台设备各选各的。
+
+聊天里要某次运动的路线图时,回复下面会画出来:轨迹由页面用设备令牌向
+`/api/pr/data/records/:id/route` 取,坐标不进模型上下文;底图来自 OpenFreeMap(免密钥),
+浏览器会向它请求路线所在区域的地图数据。Keep 的轨迹是 GCJ-02,服务端转成国际标准坐标后再给页面。
+
 唯一的内置页面就是对话页(`/` 与 `/pr` 返回同一份 HTML)。管理界面不内置,见下「API」。
 未命中的路径落到静态托管:命中 `client/dist` 里的文件就返回该文件(`/assets/*`、`/pr-logo.png`),
 否则 404(无 SPA 兜底)。
@@ -38,6 +44,7 @@
 | `GET·PUT /api/pr/settings` | 会话 | AI 网关与联网搜索的运行时配置(白名单 9 键,密文落库,改完即生效免重启) |
 | `POST /api/pr/knowledge` | 会话 | 知识库文档导入(RAG) |
 | `POST /api/pr/feedback` | 会话 | 反馈事件 |
+| `GET /api/pr/data/records/:id/route` | 设备令牌 | 某次运动的路线坐标(国际标准坐标);没有轨迹返回 404 |
 | `GET /api/pr/data/health-status` | 设备令牌 | 今天的身体数据到了没有(只有日期和字段名,不含读数) |
 | `GET /api/health` | 公开 | 存活探针 |
 | `GET·POST /api/health/daily` | 会话 或 `HEALTH_IMPORT_TOKEN` | 健康指标查询 / 上报 |

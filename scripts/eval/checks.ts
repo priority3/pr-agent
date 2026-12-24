@@ -213,6 +213,9 @@ function mapEvaluatorWarning(w: string): FailureReason {
       return 'repeated_correction'
     case 'unsupported_recovery_claim':
     case 'unsupported_habit_claim':
+    case 'route_lookup_skipped':
+    case 'route_map_denied':
+    case 'route_map_missing':
       return 'fabricated_fact'
     // 环境数值捏造走自己的桶:此前落进 default→tone_off,真实的环境数据编造会被
     // 统计成「语气不对」,既掩盖问题又污染直方图。

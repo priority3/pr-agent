@@ -33,11 +33,13 @@ export async function listConversationMessages(threadId: string, limit = 30) {
   return rows.map(row => {
     let imageUrl: string | null = null
     let healthSync: { shortcut: string } | null = null
+    let routeActivityIds: string[] = []
     if (row.contextJson) {
       try {
-        const ctx = JSON.parse(row.contextJson) as { imageUrl?: string; healthSync?: { shortcut?: string } }
+        const ctx = JSON.parse(row.contextJson) as { imageUrl?: string; healthSync?: { shortcut?: string }; routeActivityIds?: unknown }
         if (typeof ctx.imageUrl === 'string') imageUrl = ctx.imageUrl
         if (typeof ctx.healthSync?.shortcut === 'string') healthSync = { shortcut: ctx.healthSync.shortcut }
+        if (Array.isArray(ctx.routeActivityIds)) routeActivityIds = ctx.routeActivityIds.filter(id => typeof id === 'string')
       } catch {
         /* ignore */
       }
@@ -49,6 +51,7 @@ export async function listConversationMessages(threadId: string, limit = 30) {
       content: row.content,
       imageUrl,
       healthSync,
+      routeActivityIds,
       createdAt: row.createdAt.toISOString(),
     }
   })

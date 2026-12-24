@@ -12,6 +12,7 @@
  *   GET    /api/pr/data/records            列表 + 本周汇总(周一为一周起点)
  *   GET    /api/pr/data/records/export.csv 导出 CSV(记录 + 分段两段)
  *   GET    /api/pr/data/records/:id        单条详情(含分段与 PR 点评)
+ *   GET    /api/pr/data/records/:id/route  单条的路线坐标(聊天里的路线图用)
  *   GET    /api/pr/data/account            访问设备 / 数据量 / 数据源
  *   GET    /api/pr/data/health-status      今天的身体数据到了没有(只有字段名,不含读数)
  *   DELETE /api/pr/data/threads            清空全部对话
@@ -30,6 +31,7 @@ import {
   splits,
 } from '@/lib/db/schema'
 import { getHealthFreshness } from '@/lib/pr/health-freshness'
+import { getActivityRoute } from '@/lib/pr/route-map'
 import { verifyChatDeviceToken } from '@/lib/pr/chat-access'
 import { withPrChatAuth } from '@/middleware/auth'
 
@@ -232,6 +234,12 @@ data.get('/records/:id', withPrChatAuth, async c => {
       ? { content: reviewRows[0].content, createdAt: reviewRows[0].createdAt.toISOString(), kind: reviewRows[0].kind }
       : null,
   })
+})
+
+// ── 单条的路线 ─────────────────────────────────────────────────────────
+data.get('/records/:id/route', withPrChatAuth, async c => {
+  const route = await getActivityRoute(c.req.param('id'))
+  return route ? c.json(route) : c.json({ error: 'No route' }, 404)
 })
 
 // ── 账号 / 数据概况 ────────────────────────────────────────────────────

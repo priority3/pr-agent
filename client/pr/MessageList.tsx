@@ -5,9 +5,10 @@ import Checklist from './Checklist'
 import HealthSyncAction from './HealthSyncAction'
 import { splitChecklist } from './tasklist'
 import { copyText } from './helpers'
-import { useIsDark } from './hooks'
 import { CheckIcon, CopyIcon, Spinner } from './icons'
 import MarkdownText from './MarkdownText'
+import RouteMap from './RouteMap'
+import { useIsDark } from './theme-mode'
 import type { HistoryState, Msg } from './types'
 
 interface Props {
@@ -158,6 +159,8 @@ export default function MessageList(props: Props) {
                   <Checklist key={`list-${k}`} items={seg.items} />
                 ),
               )}
+
+              {!m.streaming && m.routeActivityIds?.map(id => <RouteMap key={id} activityId={id} />)}
 
               {/* 只给最后一条:更早的回复问的是当时的数据,再点没有意义 */}
               {m.healthSync && !m.streaming && !sending && i === messages.length - 1 && (

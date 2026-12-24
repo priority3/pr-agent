@@ -65,7 +65,7 @@ HTTP(Hono) ─► chatWithPr 编排
                 ├─ persist_output   落库 + context_json 快照
                 └─ 后台              curate_memory / thread_summary
 模型层 model.ts   cache_control 400→去缓存 / tools 400→去工具 / 空响应重试 / 轮耗尽 tool_choice:none
-工具层 6 个       query_activities / query_health_daily / query_weather / query_race_details / sync_activities / web_search(填了搜索密钥才有)
+工具层 7 个       query_activities / query_health_daily / query_weather / query_race_details / show_route_map / sync_activities / web_search(填了搜索密钥才有)
 其它面            摄入(GPX+adapter)、7 个定时任务、鉴权(设备令牌/一次性链接)、记忆晋升、RAG
 ```
 

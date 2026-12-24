@@ -23,6 +23,8 @@ export interface ChatEvalContext {
   now?: string
   /** 他问的比赛,这轮(或缓存期内)有没有真的联网查过。 */
   raceLookupDone?: boolean
+  /** 路线图:shown = 已挂在这条回复下面;none = 查过、那次确实没有轨迹;not_called = 没查过。 */
+  routeMap?: 'shown' | 'none' | 'not_called'
 }
 
 const NOT_YET = '(?:还没|还未|尚未|没有|没|未)(?:有)?(?:正式|对外)?(?:在[^，。]{1,8}?)?(?:公布|发布|官宣|公开|定)'
@@ -48,6 +50,29 @@ function plansPastMorning(content: string, now: string | undefined): boolean {
 function asksRaceDate(message: string): boolean {
   return /半马|全马|马拉松|比赛|赛事|越野赛/.test(message) && /什么时候|啥时候|哪天|哪一天|几号|几月|日期|时间/.test(message)
     && !/上次|上一场|上一次|去年|以前|之前|跑过/.test(message)
+}
+
+/** 想看自己跑过的路线(不是要推荐路线、问比赛赛道)。 */
+function asksRouteMap(message: string): boolean {
+  return /路线|轨迹|地图|跑了哪|跑的哪|骑了哪|骑的哪/.test(message) && !/推荐|规划|建议|攻略|赛道|比赛|适合|换条|新路线/.test(message)
+}
+
+const CANNOT_SHOW = '(?:拿不到|看不到|看不了|画不[出了]|给不[出了]|发不[出了]|查不到|调不出|导不出|没法|没办法|没有|没同步|没导入)'
+
+/** 说自己拿不出路线图、或那次没有轨迹。 */
+function deniesRouteMap(content: string): boolean {
+  return new RegExp(`${CANNOT_SHOW}[^，,。！!？?；;\\n]{0,10}(?:路线|轨迹|地图)|(?:路线图?|轨迹|地图)[^，,。！!？?；;\\n]{0,8}${CANNOT_SHOW}`).test(content)
+}
+
+/**
+ * 路线图:没查就说没有(线上:库里明明有 300 多个点,PR 说「只同步到了数据,没有轨迹」)、
+ * 图已经挂上了还说给不了、没挂图却说「路线图在下面」。
+ */
+function checkRouteMap(content: string, ctx: ChatEvalContext, warnings: string[]) {
+  const denies = asksRouteMap(ctx.userMessage ?? '') && deniesRouteMap(content)
+  if (ctx.routeMap === 'not_called' && denies) warnings.push('route_lookup_skipped')
+  if (ctx.routeMap === 'shown' && denies) warnings.push('route_map_denied')
+  if (ctx.routeMap && ctx.routeMap !== 'shown' && /(?:路线图|轨迹图|地图)[^，,。！!？?；;\n]{0,8}(?:下面|下方|贴出来了|画好了|画出来了)/.test(content)) warnings.push('route_map_missing')
 }
 
 function escapeRegExp(text: string) {
@@ -200,6 +225,7 @@ export function evaluateChatReply(content: string, ctx: ChatEvalContext): Evalua
   if ((asking || undated) && content.split(/[，,。！!；;\n]/).some(clause => claimsUnpublished(clause) && (asking || /日期|时间|哪天|赛历/.test(clause)))) {
     warnings.push('race_unpublished_claim')
   }
+  checkRouteMap(content, ctx, warnings)
   checkImplausibleUnits(content, warnings)
   if (plansPastMorning(content, ctx.now)) warnings.push('time_of_day_mismatch')
   return { passed: warnings.length === 0, warnings }

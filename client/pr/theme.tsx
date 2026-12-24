@@ -1,4 +1,4 @@
-/* 作用域主题变量 + 动画。深色随系统(prefers-color-scheme),不依赖全局 shadcn 令牌。
+/* 作用域主题变量 + 动画。明暗看 <html data-pr-theme>(由 theme-mode.ts 定),不依赖全局 shadcn 令牌。
    动画语言(参考 Shiro):spring 贝塞尔 --pr-spring 负责入场/按压,expo-out --pr-ease 负责位移。 */
 export function PrThemeStyle() {
   return (
@@ -20,18 +20,16 @@ export function PrThemeStyle() {
   color-scheme:light;
   -webkit-tap-highlight-color:transparent;
 }
-@media (prefers-color-scheme:dark){
-  .pr{
-    --pr-bg:#0b0b0d; --pr-text:#f2f2f4; --pr-text-2:#a0a0a8;
-    --pr-muted:#969698; --pr-line:#232327; --pr-line-strong:#2c2c31;
-    --pr-ai-bg:#1c1c20; --pr-ai-text:#f2f2f4; --pr-user-bg:#ededf0; --pr-user-text:#141417;
-    --pr-user-card:#1e1e23;
-    --pr-accent:#a3e635; --pr-accent-ink:#16240a; --pr-sel:#1c1c20;
-    --pr-danger:#ff6b63; --pr-danger-bg:rgba(255,107,99,.12);
-    --pr-glass:rgba(11,11,13,.72);
-    --pr-skel-a:#1c1c20; --pr-skel-b:#26262c;
-    color-scheme:dark;
-  }
+html[data-pr-theme="dark"] .pr{
+  --pr-bg:#0b0b0d; --pr-text:#f2f2f4; --pr-text-2:#a0a0a8;
+  --pr-muted:#969698; --pr-line:#232327; --pr-line-strong:#2c2c31;
+  --pr-ai-bg:#1c1c20; --pr-ai-text:#f2f2f4; --pr-user-bg:#ededf0; --pr-user-text:#141417;
+  --pr-user-card:#1e1e23;
+  --pr-accent:#a3e635; --pr-accent-ink:#16240a; --pr-sel:#1c1c20;
+  --pr-danger:#ff6b63; --pr-danger-bg:rgba(255,107,99,.12);
+  --pr-glass:rgba(11,11,13,.72);
+  --pr-skel-a:#1c1c20; --pr-skel-b:#26262c;
+  color-scheme:dark;
 }
 @supports (padding:env(safe-area-inset-top)){
   .pr{--pr-safe-top:env(safe-area-inset-top);--pr-safe-bottom:env(safe-area-inset-bottom)}
@@ -132,6 +130,10 @@ export function PrThemeStyle() {
 .pr .pr-btn-primary{background:var(--pr-text);border-color:var(--pr-text);color:var(--pr-bg)}
 .pr .pr-btn-danger{color:var(--pr-danger);border-color:var(--pr-danger)}
 .pr .pr-btn:disabled{opacity:.45}
+/* 几选一的分段控件(设置页的主题) */
+.pr .pr-seg{display:inline-flex;gap:2px;padding:2px;border-radius:10px;background:var(--pr-sel)}
+.pr .pr-seg button{height:30px;padding:0 11px;border-radius:8px;font-size:12px;color:var(--pr-text-2);transition:background-color .18s,color .18s}
+.pr .pr-seg button[aria-checked="true"]{background:var(--pr-bg);color:var(--pr-text);font-weight:500;box-shadow:0 0 0 1px var(--pr-line-strong)}
 @media (prefers-reduced-motion:reduce){
   .pr *,.pr-backdrop,.pr-drawer{animation-duration:.01ms !important;transition-duration:.01ms !important}
 }

@@ -16,6 +16,8 @@ export interface Msg {
   thinkingOpen?: boolean
   /** 手机今天还没上报身体数据:在这条回复下面给「同步身体数据」 */
   healthSync?: HealthSync | null
+  /** 要在这条回复下面画出路线图的活动 */
+  routeActivityIds?: string[]
   /** 该条 assistant 消息仍在流式接收中 */
   streaming?: boolean
   /** 工具调用提示(查数据中…),出正文后清除 */
@@ -61,6 +63,7 @@ export interface StreamPayload {
    */
   activeWatch?: { kind: string } | null
   healthSync?: HealthSync | null
+  routeActivityIds?: string[]
 }
 
 /** GET /api/pr/chat 返回的消息行 */
@@ -70,6 +73,7 @@ export interface ServerMsg {
   content: string
   imageUrl?: string | null
   healthSync?: HealthSync | null
+  routeActivityIds?: string[]
 }
 
 /** 训练记录列表项(/api/pr/data/records) */
@@ -108,6 +112,13 @@ export interface ActivityDetail {
   activity: RecordItem & { bestPace: number | null; calories: number | null; source: string; raceName: string | null }
   splits: SplitItem[]
   review: { content: string; createdAt: string; kind: string } | null
+}
+
+/** 单条的路线(/api/pr/data/records/:id/route) */
+export interface ActivityRoute {
+  activity: Pick<RecordItem, 'id' | 'type' | 'startTime' | 'distance' | 'duration' | 'averagePace'>
+  /** [纬度, 经度],国际标准坐标,按时间顺序 */
+  points: Array<[number, number]>
 }
 
 /** 账号/数据概况(/api/pr/data/account) */

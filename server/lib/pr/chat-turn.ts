@@ -19,6 +19,8 @@ export interface ChatTurnContext {
    * 由 sync 工具在 pending 且登记成功时置位,chat.ts 据此在 SSE done 里告诉前端「继续等一会儿」。
    */
   watchRegistered: boolean
+  /** 本轮要在回复下面画出路线图的活动 id(由 show_route_map 登记,去重、保序)。 */
+  routeActivityIds: string[]
 }
 
 const storage = new AsyncLocalStorage<ChatTurnContext>()
@@ -35,4 +37,12 @@ export function getChatTurn(): ChatTurnContext | undefined {
 export function markChatTurnWatchRegistered(): void {
   const context = storage.getStore()
   if (context) context.watchRegistered = true
+}
+
+/** 登记一张路线图;不在一轮对话里时返回 false。评审打回重写时会再调一次工具,所以要去重。 */
+export function attachRouteMap(activityId: string): boolean {
+  const context = storage.getStore()
+  if (!context) return false
+  if (!context.routeActivityIds.includes(activityId)) context.routeActivityIds.push(activityId)
+  return true
 }

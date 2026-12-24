@@ -128,7 +128,7 @@ async function chatWithPrInner(input: ChatWithPrInput, rootSpan: Span) {
 
   // 本轮的隐式上下文:给工具(目前是 sync)用 —— 它要在"同步结果稍后落地"时记住回到哪个会话。
   // watchRegistered 由工具置位,收尾时随返回值告诉前端「继续等一会儿,可能有后续消息」。
-  const turnContext: ChatTurnContext = { runId, threadId, watchRegistered: false }
+  const turnContext: ChatTurnContext = { runId, threadId, watchRegistered: false, routeActivityIds: [] }
 
   const userMessageId = generateId('msg')
   await db.insert(conversationMessages).values({
@@ -263,6 +263,7 @@ async function chatWithPrInner(input: ChatWithPrInput, rootSpan: Span) {
         // 赛程自洽校验:把绝对日期带进 Evaluator,抓回复里自编的倒计时/周次/场次间隔。
         raceSchedule: plans.map(plan => ({ name: plan.name, city: plan.city, date: plan.raceDate ?? lookedUpRaceDate(plan.research) })),
         raceLookupDone: lookedUp || toolCalls.some(call => call.name === 'web_search') || wasRaceLookedUp(plans, input.message),
+        routeMap: turnContext.routeActivityIds.length ? 'shown' : toolCalls.some(call => call.name === 'show_route_map') ? 'none' : 'not_called',
       }
     }
     // FriendPersona 带只读工具(providers 聚合):快照不够时自己查(每次调用写 tool_use 快照可回放)
@@ -389,6 +390,7 @@ async function chatWithPrInner(input: ChatWithPrInput, rootSpan: Span) {
         provider,
         toolCalls,
         ...(healthSync ? { healthSync } : {}),
+        ...(turnContext.routeActivityIds.length ? { routeActivityIds: turnContext.routeActivityIds } : {}),
       }),
     })
     await snapshot('persist_output', { model, provider, warnings, attempts, toolCallCount: toolCalls.length })
@@ -431,6 +433,7 @@ async function chatWithPrInner(input: ChatWithPrInput, rootSpan: Span) {
       warnings,
       learnedMemoryIds: [],
       healthSync,
+      routeActivityIds: turnContext.routeActivityIds,
       activeWatch: turnContext.watchRegistered ? { kind: 'sync' as const } : null,
     }
   } catch (error) {
@@ -459,6 +462,7 @@ async function chatWithPrInner(input: ChatWithPrInput, rootSpan: Span) {
       warnings: ['orchestration_failed'],
       learnedMemoryIds: [],
       healthSync: null,
+      routeActivityIds: [],
       // 编排失败也可能已经登记过观察(工具先跑、模型后挂)——照实带上,别让用户白等结果。
       activeWatch: turnContext.watchRegistered ? { kind: 'sync' as const } : null,
     }

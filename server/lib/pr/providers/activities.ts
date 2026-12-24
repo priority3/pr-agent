@@ -91,7 +91,7 @@ export const activitiesProvider: ContextProvider = {
     {
       name: 'query_activities',
       description:
-        '查用户的真实运动记录(手表同步),返回含开始时刻、赛事名称、当次实测天气、爬升、起点相对位置(有轨迹/回填才有);传 date 时还带每公里分段和当时写的复盘。上下文里只有最近几条快照;当用户问"上次跑步/更早的记录/某段时间跑了什么/比赛记录"时用它。时间段用 after + before,比赛记录传 raceOnly=true,复盘具体某一天传 date。返回按时间倒序。',
+        '查用户的真实运动记录(手表同步),返回含开始时刻、赛事名称、当次实测天气、爬升、起点相对位置(有轨迹/回填才有)、有没有路线图(hasRoute,要给他看就调 show_route_map);传 date 时还带每公里分段和当时写的复盘。上下文里只有最近几条快照;当用户问"上次跑步/更早的记录/某段时间跑了什么/比赛记录"时用它。时间段用 after + before,比赛记录传 raceOnly=true,复盘具体某一天传 date。返回按时间倒序。',
       inputSchema: {
         type: 'object',
         properties: {
@@ -160,6 +160,7 @@ export const activitiesProvider: ContextProvider = {
           ? `${row.weather.temperature}°C${row.weather.description ? ` ${row.weather.description}` : ''}(当次实测)`
           : null,
         startPlace: startPlaceLabel(row, home),
+        hasRoute: Boolean(row.startLatLng),
         splits: details[index]?.splits ?? undefined,
         review: details[index]?.review ?? undefined,
       })),

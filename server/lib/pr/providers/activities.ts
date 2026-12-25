@@ -8,6 +8,7 @@ import {
 } from '../context'
 
 import { getActivityDetails } from '../activity-details'
+import { listPlannedRaceDays, raceBasis } from '../race-history'
 
 import { getHomeLocation, type HomeLocation } from './environment'
 import type { ContextProvider } from './types'
@@ -44,6 +45,17 @@ function startPlaceLabel(act: RecentActivityContext, home: HomeLocation | null):
     calculateDistance({ lat: home.lat, lon: home.lng }, { lat: act.startLatLng.lat, lon: act.startLatLng.lng }) / 1000
   if (!Number.isFinite(km)) return null
   return km < 3 ? '常跑地点附近' : `离常跑地点约 ${Math.round(km)} km`
+}
+
+/** 给模型的读法提示:空结果、以及查比赛时哪些条目没有名字。 */
+function resultNote(rows: RecentActivityContext[], raceOnly: boolean): string | undefined {
+  if (!rows.length) {
+    return raceOnly
+      ? '没有标了赛事名、计划过、或够半马距离的记录。短距离比赛可能没标名字,只能说没查到,别断言他没比过'
+      : '没有匹配的记录(库里确实没有,可如实告知)'
+  }
+  if (!raceOnly || rows.every(row => row.raceName)) return undefined
+  return '赛事名是自动匹配的,小比赛常常没有名字,没名字不等于不是比赛。计划里记着的,距离也对得上,就按计划里的比赛说;只是够半马距离的,告诉他这场没标名字、问是不是比赛,别替它编一个名字'
 }
 
 /**
@@ -112,7 +124,11 @@ export const activitiesProvider: ContextProvider = {
             type: 'string',
             description: 'YYYY-MM-DD,只看这一天的活动——复盘某天的运动就传它(返回带那次的天气/爬升/分段/复盘)',
           },
-          raceOnly: { type: 'boolean', description: '只返回同步源明确标记了赛事名称的记录' },
+          raceOnly: {
+            type: 'boolean',
+            description:
+              '只看比赛:标了赛事名的,加上计划里记着那天有比赛的、没标名但够半马距离的;后两种看每条的 raceBasis',
+          },
           limit: { type: 'number', description: '返回条数,默认 5,最多 100；查月份或比赛记录时可传 100' },
         },
       },
@@ -120,12 +136,15 @@ export const activitiesProvider: ContextProvider = {
   ],
   executeTool: async (_name, rawInput) => {
     const input = (rawInput ?? {}) as Record<string, unknown>
+    const raceOnly = input.raceOnly === true
+    const plannedRaces = await listPlannedRaceDays()
     const rows = await queryActivityContext({
       type: typeof input.type === 'string' ? input.type : undefined,
       before: typeof input.before === 'string' ? input.before : undefined,
       after: typeof input.after === 'string' ? input.after : undefined,
       date: typeof input.date === 'string' ? input.date : undefined,
-      raceOnly: input.raceOnly === true,
+      raceOnly,
+      plannedRaceDates: [...plannedRaces.keys()],
       limit: typeof input.limit === 'number' ? input.limit : undefined,
     })
     // 常跑地点整次调用只解析一次(有 TTL 缓存,但没必要每行都 await)
@@ -135,7 +154,7 @@ export const activitiesProvider: ContextProvider = {
     const longest = rows.reduce<RecentActivityContext | null>((current, row) => !current || row.distanceKm > current.distanceKm ? row : current, null)
     return JSON.stringify({
       count: rows.length,
-      note: rows.length === 0 ? '没有匹配的记录(库里确实没有,可如实告知)' : undefined,
+      note: resultNote(rows, raceOnly),
       summary: rows.length
         ? {
             totalDistanceKm: Number(rows.reduce((sum, row) => sum + row.distanceKm, 0).toFixed(2)),
@@ -155,6 +174,8 @@ export const activitiesProvider: ContextProvider = {
         avgHeartRate: row.avgHeartRate,
         maxHeartRate: row.maxHeartRate,
         raceName: row.raceName,
+        // 平时只提示计划过的比赛;「够半马距离」只在专门查比赛时才说,免得每次长距离都被当比赛
+        raceBasis: raceBasis(row, plannedRaces, { includeLongRuns: raceOnly }),
         elevationGainM: row.elevationGainM ?? null,
         weather: row.weather
           ? `${row.weather.temperature}°C${row.weather.description ? ` ${row.weather.description}` : ''}(当次实测)`

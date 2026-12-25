@@ -5,12 +5,13 @@
  * 摘要列在原 6 列外补了 weatherData / elevationGain / 路线起点:库里早就有每次活动
  * 回填的实测天气与爬升,但此前被裁掉 → PR 复盘「20 号那次徒步」时只能拿今天天气顶替。
  */
-import { and, desc, eq, gte, isNotNull, lt, sql, type SQL } from 'drizzle-orm'
+import { and, desc, eq, gte, lt, or, sql, type SQL } from 'drizzle-orm'
 
 import { getActivitiesDb } from '@/lib/db/client'
 import { activities } from '@/lib/db/schema'
 
-import { shanghaiClock, shanghaiDate, timeOfDayLabel } from './shanghai-time'
+import { HALF_MARATHON_MIN_METERS, keepRaceOfDay, PLANNED_RACE_MIN_METERS } from './race-history'
+import { shanghaiClock, shanghaiDate, shanghaiDayRange, timeOfDayLabel } from './shanghai-time'
 
 export interface RecentActivityContext {
   id: string
@@ -141,13 +142,37 @@ function mapActivityRow(row: ActivitySummaryRow, today: string): RecentActivityC
   }
 }
 
+/** 「是比赛」的筛选条件。只认赛事名会漏掉没匹配上名字的比赛,理由见 race-history.ts。 */
+function raceCondition(plannedDates: string[]): SQL {
+  const running = eq(activities.type, 'running')
+  const planned = plannedDates.map(date => {
+    const { start, end } = shanghaiDayRange(date)
+    return and(running, gte(activities.distance, PLANNED_RACE_MIN_METERS), gte(activities.startTime, start), lt(activities.startTime, end))
+  })
+  return or(
+    sql`trim(coalesce(${activities.raceName}, '')) <> ''`,
+    and(running, gte(activities.distance, HALF_MARATHON_MIN_METERS)),
+    ...planned,
+  )!
+}
+
 /**
  * 通用运动记录查询——也是对话 agent `query_activities` 工具的执行体,
  * 模型可按类型/赛事过滤、用 after + before 查时间段、用 date 精确复盘某一天。
  * 日期按 Asia/Shanghai(与健康数据同键)。
  */
 export async function queryActivityContext(
-  input: { type?: string; before?: string; after?: string; date?: string; raceOnly?: boolean; limit?: number } = {},
+  input: {
+    type?: string
+    before?: string
+    after?: string
+    date?: string
+    /** 只看比赛:标了赛事名的 + plannedRaceDates 当天的 + 没标名但够半马距离的。 */
+    raceOnly?: boolean
+    /** 用户说过要比赛的日期(见 race-history.ts),配合 raceOnly 使用。 */
+    plannedRaceDates?: string[]
+    limit?: number
+  } = {},
 ): Promise<RecentActivityContext[]> {
   const db = await getActivitiesDb()
   // 时间段汇总(例如整月)可能超过最近 20 条；工具仍设上限，避免模型一次拉取无界数据。
@@ -166,7 +191,7 @@ export async function queryActivityContext(
     const dayStart = new Date(Date.parse(`${input.date}T00:00:00+08:00`))
     conditions.push(gte(activities.startTime, dayStart), lt(activities.startTime, new Date(dayStart.getTime() + 86_400_000)))
   }
-  if (input.raceOnly) conditions.push(isNotNull(activities.raceName))
+  if (input.raceOnly) conditions.push(raceCondition(input.plannedRaceDates ?? []))
   const rows = await db
     .select(ACTIVITY_SUMMARY_COLUMNS)
     .from(activities)
@@ -174,7 +199,8 @@ export async function queryActivityContext(
     .orderBy(desc(activities.startTime))
     .limit(limit)
   const today = shanghaiDate()
-  return rows.map(row => mapActivityRow(row, today))
+  const items = rows.map(row => mapActivityRow(row, today))
+  return input.raceOnly ? keepRaceOfDay(items) : items
 }
 
 /**

@@ -17,7 +17,8 @@ export interface Checkup extends ParsedCheckup {
 const SERIOUS_PERCENT = 20
 
 function fromRow(row: typeof healthCheckups.$inferSelect): Checkup {
-  return { ...(JSON.parse(row.contentJson) as ParsedCheckup), id: row.id }
+  // 早先存的没有 unreadPages
+  return { unreadPages: [], ...(JSON.parse(row.contentJson) as Omit<ParsedCheckup, 'unreadPages'>), id: row.id }
 }
 
 /** 按体检日期从新到旧;没读到日期的按上传时间排。 */
@@ -61,6 +62,12 @@ const isSerious = (item: CheckupItem) => (excessPercent(item.value, item.range, 
 
 export const seriousItems = (checkup: Checkup) => outOfRange(checkup).filter(isSerious).map(item => item.name)
 
+/** 「PDF 第 2、5 页」;读全了为 null。 */
+export function unreadText({ unreadPages: pages }: Checkup): string | null {
+  if (!pages.length) return null
+  return `PDF 第 ${pages.slice(0, 6).join('、')} ${pages.length > 6 ? `等 ${pages.length} ` : ''}页`
+}
+
 export const countEntries = (checkup: Checkup) => checkup.items.length + checkup.findings.length
 
 /** 两份报告里是不是同一项:缩写一样,或名字一样。 */
@@ -88,6 +95,8 @@ export interface CheckupView {
   id: string
   date: string | null
   total: number
+  /** 可能有项目没读到的地方,如「PDF 第 2 页」;读全了为 null */
+  unread: string | null
   outOfRange: CheckupViewItem[]
   conclusions: string[]
   sections: Array<{ name: string; items: CheckupViewItem[]; findings: Array<{ name: string; text: string }> }>
@@ -103,6 +112,7 @@ export function toCheckupView(checkup: Checkup): CheckupView {
     id: checkup.id,
     date: checkup.date,
     total: countEntries(checkup),
+    unread: unreadText(checkup),
     outOfRange: outOfRange(checkup).map(view),
     conclusions: checkup.conclusions,
     sections: names.map(name => ({

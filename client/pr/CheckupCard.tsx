@@ -58,8 +58,13 @@ export default function CheckupCard({ id, onReady }: { id: string; onReady: () =
         <span className="pr-num text-[12px]" style={{ color: 'var(--pr-text-2)' }}>{checkup.date ?? '日期没读到'}</span>
       </div>
       <div className="mt-0.5 text-[12px]" style={{ color: 'var(--pr-text-2)' }}>
-        共 {checkup.total} 项，{off.length ? `${off.length} 项数值超出参考范围` : '数值都在参考范围内'}
+        {checkup.unread ? '读到' : '共'} {checkup.total} 项，{off.length ? `${off.length} 项数值超出参考范围` : '数值都在参考范围内'}
       </div>
+      {checkup.unread && (
+        <div className="mt-2 rounded-lg px-2.5 py-2 text-[12px] leading-[1.6]" style={{ color: 'var(--pr-danger)', background: 'var(--pr-danger-bg)' }}>
+          {checkup.unread}可能有项目没读到，请对照原件
+        </div>
+      )}
 
       {off.length > 0 && <div className="mt-2">{off.map(item => <ItemRow key={item.name} item={item} />)}</div>}
 

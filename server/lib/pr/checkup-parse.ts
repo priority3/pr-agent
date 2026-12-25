@@ -4,6 +4,7 @@
  * 按表头的列位置取数,不交给模型认。Reason: 数字认错一位意思就变了;而且这样报告原文
  * 不用离开服务器。认的是「检查项目 / 测量结果 / 参考区间」这种通用表头,不绑定某一家机构。
  */
+import { countMeasured, unreadPages } from './checkup-coverage'
 import { CheckupReadError, dropPageFurniture, type PdfCell, type PdfLine } from './checkup-pdf'
 import { judge, parseRange, type CheckupFlag } from './checkup-range'
 
@@ -31,21 +32,24 @@ export interface ParsedCheckup {
   findings: CheckupNote[]
   /** 医生列出的异常;正常的不列。 */
   conclusions: string[]
+  /** 可能有项目没读到的 PDF 页码;读全了是空的。 */
+  unreadPages: number[]
 }
 
-type ColumnKey = 'name' | 'abbr' | 'value' | 'finding' | 'hint' | 'range' | 'unit'
-type Columns = Partial<Record<ColumnKey, PdfCell>>
+/** other = 表头里有、但用不上的列(序号、上次结果)。单列出来,免得下面的字并进旁边那列。 */
+type ColumnKey = 'name' | 'abbr' | 'value' | 'finding' | 'hint' | 'range' | 'unit' | 'other'
+type Columns = Array<{ key: ColumnKey; cell: PdfCell }>
 type Row = Partial<Record<ColumnKey, string>>
 
 /** 顺序有讲究:「检查所见」要先于「结果」判断,「异常描述」要先于其他。 */
 const HEADERS: Array<[ColumnKey, RegExp]> = [
-  ['name', /^(检查|检验|检测|化验|测定|体检)?(项目|指标)(名称)?$/],
+  ['name', /^(检查|检验|检测|化验|测定|体检)?((项目|指标)(名称)?|名称)$/],
   ['abbr', /^(缩写|简称|代号|英文(名称|缩写)?)$/],
   ['finding', /所见|描述$|^(检查|体检)结果描述$/],
   ['hint', /^(提示|标志|标识|状态|异常(描述|提示|标识)?|高低)$/],
   ['range', /参考|正常(值|范围)/],
   ['unit', /^单位$/],
-  ['value', /^(本次|检查|检验|检测|测量|测定|化验)?(结果|测定值|测量值|数值|检测值)$/],
+  ['value', /^(本次|检查|检验|检测|测量|测定|化验|测试)?(结果值?|数值)$|^(本次|检查|检验|检测|测量|测定|化验|测试)值$/],
 ]
 const CONCLUSION = /^(初步意见|小结|结论|检查(结论|提示|意见)|诊断意见|超声提示|影像诊断|意见)[：:]?$/
 const STAFF = /\s*(检查者|操作者|审核者|报告者|(检查|检验|审核|报告|初审|终审|主检)(医生|医师|者)|录入者)\s*[：:].*$/
@@ -55,29 +59,46 @@ const LIST_TITLE = /(阳性(结果|体征)|异常(情况|结果|指标)).{0,8}$|
 
 const plain = (text: string) => text.replace(/\s/g, '')
 
-export function headerColumns(line: PdfLine): Columns | null {
-  const columns: Columns = {}
-  for (const cell of line.cells) {
-    const text = plain(cell.text)
-    // 「异常描述」是提示列,别被「描述$」抢成检查所见
-    const key = /^异常/.test(text) ? 'hint' : HEADERS.find(([, pattern]) => pattern.test(text))?.[0]
-    if (key && !columns[key]) columns[key] = cell
-  }
-  return columns.name && (columns.value || columns.finding) ? columns : null
+function columnKey(text: string): ColumnKey {
+  // 「异常描述」是提示列,别被「描述$」抢成检查所见
+  return /^异常/.test(text) ? 'hint' : HEADERS.find(([, pattern]) => pattern.test(text))?.[0] ?? 'other'
+}
+
+const has = (columns: Columns, key: ColumnKey) => columns.some(column => column.key === key)
+const usable = (columns: Columns) => has(columns, 'value') || has(columns, 'finding')
+
+/**
+ * 这一行是不是表头;是就按栏分组返回。
+ * 化验单常左右两栏并排,一行里有两套「项目 / 结果 / 参考值」,每遇到一个「项目」算新的一栏。
+ */
+export function headerGroups(line: PdfLine): Columns[] | null {
+  const cells: Columns = line.cells
+    .filter(cell => !STAFF.test(` ${cell.text}`))
+    .map(cell => ({ key: columnKey(plain(cell.text)), cell }))
+  const names = cells.flatMap((column, index) => (column.key === 'name' ? [index] : []))
+  // 项目名前面可能还有「序号」「代号」,右边那栏也从它开始算
+  const starts = names.map((at, index) => (index ? Math.max(at - names[0], names[index - 1] + 1) : 0))
+  const groups = starts.map((start, index) => cells.slice(start, starts[index + 1]).map((column, position, group): Columns[number] =>
+    group.findIndex(({ key }) => key === column.key) < position ? { ...column, key: 'other' } : column))
+  return groups.some(usable) ? groups : null
 }
 
 /** 表格内容有的跟表头左对齐,有的居中,两种都比一下,取更近的那列。 */
+function gapTo(cell: PdfCell, header: PdfCell): number {
+  return Math.min(Math.abs(cell.x - header.x), Math.abs(cell.x + cell.width / 2 - (header.x + header.width / 2)))
+}
+
 function columnOf(cell: PdfCell, columns: Columns): ColumnKey {
-  let best: ColumnKey = 'name'
-  let distance = Infinity
-  for (const [key, header] of Object.entries(columns) as Array<[ColumnKey, PdfCell]>) {
-    const gap = Math.min(
-      Math.abs(cell.x - header.x),
-      Math.abs(cell.x + cell.width / 2 - (header.x + header.width / 2)),
-    )
-    if (gap < distance) [best, distance] = [key, gap]
-  }
-  return best
+  return columns.reduce((best, column) => (gapTo(cell, column.cell) < gapTo(cell, best.cell) ? column : best)).key
+}
+
+/** 并排的几栏拆开,每栏当成单独的一张表来读。 */
+function linesOf(group: Columns, groups: Columns[], lines: PdfLine[]): PdfLine[] {
+  if (groups.length === 1) return lines
+  const nearest = (cell: PdfCell) => groups
+    .map(columns => ({ columns, gap: Math.min(...columns.map(column => gapTo(cell, column.cell))) }))
+    .reduce((best, next) => (next.gap < best.gap ? next : best)).columns
+  return lines.map(line => ({ ...line, cells: line.cells.filter(cell => nearest(cell) === group) })).filter(line => line.cells.length)
 }
 
 function toRow(line: PdfLine, columns: Columns): Row {
@@ -90,12 +111,13 @@ function toRow(line: PdfLine, columns: Columns): Row {
 }
 
 /** 折成两行的项目名(「幽门螺杆菌检测(C14呼气」+「试验)」)归给离得最近的那一行数据。 */
-function valueItems(lines: PdfLine[], columns: Columns, section: string): CheckupItem[] {
+function valueItems(lines: PdfLine[], columns: Columns, section: string): Array<{ line: PdfLine; item: CheckupItem }> {
   const rows = lines.map(line => ({ line, row: toRow(line, columns) }))
   const anchors = rows.filter(({ row }) => row.value)
   const names = new Map(anchors.map(anchor => [anchor, anchor.row.name ? [{ y: anchor.line.y, text: anchor.row.name }] : []]))
   for (const fragment of rows) {
-    if (fragment.row.value || !fragment.row.name) continue
+    // 整行都是数据的是旁边另一张表,不是折下来的名字
+    if (fragment.row.value || !fragment.row.name || countMeasured(fragment.line)) continue
     const near = anchors
       .filter(anchor => anchor.line.page === fragment.line.page)
       .map(anchor => ({ anchor, gap: Math.abs(anchor.line.y - fragment.line.y) }))
@@ -114,8 +136,11 @@ function valueItems(lines: PdfLine[], columns: Columns, section: string): Checku
     const value = row.value!.replace(/\s*[↑↓⬆⬇]+\s*$/, '')
     const range = row.range ?? null
     return [{
-      section, name: name!, abbr: row.abbr ?? inlineAbbr ?? null, value, unit: row.unit ?? null, range,
-      flag: judge(row.value!, range, row.hint ?? null),
+      line: anchor.line,
+      item: {
+        section, name: name!, abbr: row.abbr ?? inlineAbbr ?? null, value, unit: row.unit ?? null, range,
+        flag: judge(row.value!, range, row.hint ?? null),
+      },
     }]
   })
 }
@@ -172,22 +197,28 @@ function readConclusionList(lines: PdfLine[]): string[] {
 
 export function parseCheckup(allLines: PdfLine[]): ParsedCheckup {
   const date = readDate(allLines)
-  const lines = dropPageFurniture(allLines, line => headerColumns(line) !== null)
-  const items: CheckupItem[] = []
+  const lines = dropPageFurniture(allLines, line => headerGroups(line) !== null)
+  const read: Array<{ line: PdfLine; item: CheckupItem }> = []
+  const findingLines: PdfLine[] = []
   const findings: CheckupNote[] = []
   const sectionConclusions: string[] = []
 
   let section = ''
   /** 表头前最近的一行短文字就是科室名;带「检查者」的那行最可靠,不让后面的杂字盖掉。 */
   let title: { text: string; sure: boolean } | null = null
-  let columns: Columns | null = null
+  let groups: Columns[] | null = null
   let table: PdfLine[] = []
   let conclusionX: number | null = null
 
   const flush = () => {
-    if (columns && table.length) {
-      if (columns.value) items.push(...valueItems(table, columns, section))
-      else findings.push(...findingNotes(table, columns, section))
+    for (const columns of groups?.filter(usable) ?? []) {
+      const mine = linesOf(columns, groups!, table)
+      if (has(columns, 'value')) {
+        read.push(...valueItems(mine, columns, section))
+      } else if (mine.length) {
+        findings.push(...findingNotes(mine, columns, section))
+        findingLines.push(...mine)
+      }
     }
     table = []
   }
@@ -195,16 +226,16 @@ export function parseCheckup(allLines: PdfLine[]): ParsedCheckup {
   for (const line of lines) {
     const first = line.cells[0].text
     if (NOISE.test(first)) continue
-    const header = headerColumns(line)
+    const header = headerGroups(line)
     if (header) {
       flush()
       if (title) section = title.text
-      ;[columns, title, conclusionX] = [header, null, null]
+      ;[groups, title, conclusionX] = [header, null, null]
       continue
     }
     if (CONCLUSION.test(plain(first))) {
       flush()
-      columns = null
+      groups = null
       conclusionX = line.cells[1]?.x ?? first.length
       sectionConclusions.push(...splitConclusion(line.cells.slice(1).map(cell => cell.text).join('')))
       continue
@@ -213,7 +244,7 @@ export function parseCheckup(allLines: PdfLine[]): ParsedCheckup {
     const texts = line.cells.map(cell => ` ${cell.text}`.replace(STAFF, '').trim()).filter(Boolean)
     if (signed) {
       flush()
-      ;[columns, conclusionX] = [null, null]
+      ;[groups, conclusionX] = [null, null]
       if (texts.length === 1 && texts[0].length <= 20) title = { text: texts[0], sure: true }
       continue
     }
@@ -221,14 +252,15 @@ export function parseCheckup(allLines: PdfLine[]): ParsedCheckup {
       sectionConclusions.push(...splitConclusion(first))
       continue
     }
-    if (columns) table.push(line)
+    if (groups) table.push(line)
     if (texts.length === 1 && texts[0].length <= 20 && !title?.sure) title = { text: texts[0], sure: false }
   }
   flush()
 
   const listed = readConclusionList(lines)
   const conclusions = [...new Set((listed.length ? listed : sectionConclusions).filter(text => !NORMAL.test(plain(text))))]
+  const items = read.map(({ item }) => item)
   const measured = items.filter(item => parseRange(item.range) || item.flag)
   if (measured.length < 3) throw new CheckupReadError('没认出体检指标。这份的版式我还读不了,可以把有异常的那几页拍照发给我')
-  return { date, items, findings, conclusions }
+  return { date, items, findings, conclusions, unreadPages: unreadPages(allLines, lines, read, findingLines) }
 }

@@ -35,7 +35,7 @@ checkups.post('/', withPrChatAuth, async c => {
 checkups.get('/', withPrChatAuth, async c => {
   const list = await listCheckups()
   return c.json({
-    checkups: list.map(toCheckupView).map(({ id, date, total, outOfRange }) => ({ id, date, total, outOfRange: outOfRange.length })),
+    checkups: list.map(toCheckupView).map(({ id, date, total, unread, outOfRange }) => ({ id, date, total, unread, outOfRange: outOfRange.length })),
   })
 })
 

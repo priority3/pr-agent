@@ -123,7 +123,7 @@ export default function SettingsPage() {
               <Row
                 key={checkup.id}
                 title={checkup.date ?? '日期没读到'}
-                hint={`共 ${checkup.total} 项 · ${checkup.outOfRange ? `${checkup.outOfRange} 项超出范围` : '数值都在范围内'}`}
+                hint={`共 ${checkup.total} 项 · ${checkup.outOfRange ? `${checkup.outOfRange} 项超出范围` : '数值都在范围内'}${checkup.unread ? ' · 可能没读全' : ''}`}
                 action={
                   <button type="button" className="pr-btn" onClick={() => void onDeleteCheckup(checkup)} disabled={busy}>
                     删除

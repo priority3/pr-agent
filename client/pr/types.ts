@@ -135,7 +135,7 @@ export interface CheckupEntry {
   unit: string | null
   range: string | null
   flag: 'high' | 'low' | 'abnormal' | null
-  /** 「高出上限 62%」;正常为 null */
+  /** 「高出上限 50%」;正常为 null */
   note: string | null
   serious: boolean
 }
@@ -145,6 +145,8 @@ export interface Checkup {
   id: string
   date: string | null
   total: number
+  /** 可能有项目没读到的地方,如「PDF 第 2 页」;读全了为 null */
+  unread: string | null
   outOfRange: CheckupEntry[]
   conclusions: string[]
   sections: Array<{ name: string; items: CheckupEntry[]; findings: Array<{ name: string; text: string }> }>
@@ -155,6 +157,7 @@ export interface CheckupSummary {
   id: string
   date: string | null
   total: number
+  unread: string | null
   outOfRange: number
 }
 

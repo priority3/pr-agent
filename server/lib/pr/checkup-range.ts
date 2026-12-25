@@ -18,7 +18,8 @@ export function parseRange(text: string | null): { low: number | null; high: num
 }
 
 export function valueNumber(value: string): number | null {
-  const match = value.replace(/\s/g, '').match(new RegExp(`^[<>≤≥]?(${NUMBER})`))
+  // Reason: 不能先去空格。两个数挨着时「6.1 5.9」会拼成 6.15
+  const match = value.trim().match(new RegExp(`^[<>≤≥]?\\s*(${NUMBER})`))
   return match ? Number(match[1]) : null
 }
 

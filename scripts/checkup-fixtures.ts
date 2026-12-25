@@ -3,7 +3,7 @@
  * Reason: 仓库是公开的,真报告不能放进来当样例。
  */
 
-type Text = [x: number, y: number, size: number, text: string]
+export type Text = [x: number, y: number, size: number, text: string]
 
 const hex = (text: string) => [...text].map(char => char.codePointAt(0)!.toString(16).padStart(4, '0')).join('')
 
@@ -36,7 +36,7 @@ export function makePdf(pages: Text[][]): Uint8Array {
 }
 
 /** 每行一组格子,按固定行距往下排。 */
-function rows(top: number, step: number, columns: number[], lines: string[][], size = 10): Text[] {
+export function rows(top: number, step: number, columns: number[], lines: string[][], size = 10): Text[] {
   return lines.flatMap((cells, row) => cells.flatMap((text, column): Text[] => (text ? [[columns[column], top - row * step, size, text]] : [])))
 }
 
@@ -110,5 +110,27 @@ export function reportB(): Uint8Array {
       [50, 652, 10, '同型半胱氨酸'], [220, 652, 10, '18.1 ↑'], [317, 652, 10, 'μmol/L'],
       [60, 620, 12, '小结：'], [130, 620, 10, '血脂异常；同型半胱氨酸偏高'],
     ],
+  ])
+}
+
+const PAIR = [40, 62, 130, 166, 206, 262, 310, 332, 400, 436, 476, 532]
+const PAIR_HEAD = ['序号', '项目', '结果', '上次结果', '参考值', '单位']
+
+/** 版式三:化验单左右两栏并排,带「序号」「上次结果」;右边比左边少一行。第二页的表头认不出来。 */
+export function reportPair({ second = true } = {}): Uint8Array {
+  return makePdf([
+    [
+      [40, 790, 10, `受检者 ${IDENTITY.name}`], [40, 770, 10, '检查日期：2026-03-08'],
+      [40, 740, 12, '血液检查'],
+      ...rows(720, 16, PAIR, [
+        [...PAIR_HEAD, ...PAIR_HEAD],
+        ['1', '白细胞', '6.1', '5.9', '3.5-9.5', '10^9/L', '4', '尿素', '9.8', '6.0', '3.1-8.0', 'mmol/L'],
+        ['2', '血红蛋白', '121', '140', '130-175', 'g/L', '5', '肌酐', '80', '78', '57-97', 'μmol/L'],
+        ['3', '血小板', '210', '205', '125-350', '10^9/L'],
+      ], 8),
+    ],
+    ...(second ? [rows(740, 16, [60, 200, 300, 420], [
+      ['分析物', '实测', '区间', '计量'], ['甘油三酯', '3.40', '0.45-1.70', 'mmol/L'], ['载脂蛋白', '1.10', '1.00-1.60', 'g/L'],
+    ])] : []),
   ])
 }

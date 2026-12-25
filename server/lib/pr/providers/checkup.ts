@@ -1,4 +1,4 @@
-import { countEntries, getCheckup, itemLine, listCheckups, outOfRange, sameItem, seriousItems, type Checkup } from '../checkups'
+import { countEntries, getCheckup, itemLine, listCheckups, outOfRange, sameItem, seriousItems, unreadText, type Checkup } from '../checkups'
 import { shanghaiDate } from '../shanghai-time'
 
 import type { ContextProvider } from './types'
@@ -48,13 +48,15 @@ export const checkupProvider: ContextProvider = {
     }
     const older = all.filter(checkup => checkup.id !== current.id && (checkup.date ?? '') < (current.date ?? ''))
     const off = outOfRange(current)
+    const unread = unreadText(current)
     return {
       key: 'checkup',
       title: '# 体检报告',
       lines: [
-        `- ${sent ? '他这条消息发来的' : '最近一次'}：${dateText(current)}${ageText(current.date)}，共 ${countEntries(current)} 项，${off.length ? `${off.length} 项数值超出参考范围` : '数值都在参考范围内'}`,
+        `- ${sent ? '他这条消息发来的' : '最近一次'}：${dateText(current)}${ageText(current.date)}，${unread ? '读到' : '共'} ${countEntries(current)} 项，${off.length ? `${off.length} 项数值超出参考范围` : '数值都在参考范围内'}`,
         ...off.map(item => `- ${itemLine(item)}${previousText(item, older)}`),
         ...(current.conclusions.length ? [`- 医生列出的：${current.conclusions.join('；')}`] : []),
+        ...(unread ? [`- 这份没读全：${unread}可能有项目没读到。${sent ? '讲的时候告诉他，让他对照原件；' : ''}别说「其他都正常」`] : []),
         sent
           ? '- 他想听你讲讲这份：先说最该在意的那项，再说跟跑步、备赛有关的，正常的一句带过，别逐项念。超得多的要劝他去医院看，说清挂什么科'
           : '- 聊到训练强度、补水、饮食、备赛而且真有关系时才带上，说过就别每次重复；不相关就别提',
@@ -90,9 +92,11 @@ export const checkupProvider: ContextProvider = {
       if (reports.length) return JSON.stringify({ reports })
     }
     // 他问「肝功能」,报告里写的是「丙氨酸氨基转移酶」:对不上名字就给全部,让模型自己挑
+    const unread = unreadText(all[0])
+    const absent = unread ? `没找到就说可能是没读到,让他翻原件的${unread}` : '真没有就说这次没查'
     return JSON.stringify({
       reports: [{ ...pick(all[0], () => true), conclusions: all[0].conclusions }],
-      ...(keyword ? { note: `没有直接叫「${keyword}」的项目,这是最近一份的全部项目,从里面找相关的;真没有就说这次没查` } : {}),
+      ...(keyword ? { note: `没有直接叫「${keyword}」的项目,这是最近一份的全部项目,从里面找相关的;${absent}` } : {}),
     })
   },
 }

@@ -26,6 +26,8 @@
  * v20:填了搜索密钥就有通用 web_search(线上:他让换个方式搜,PR 只会反复要链接)。
  * v21:能看路线图了(show_route_map)。线上没查就说「没有轨迹」,除了在查询口径里提一句,
  * 主要靠 Evaluator 的 route_* 规则打回。
+ * v22:能看体检报告了(query_checkup)。查询口径里只加了一个工具名;该讲哪项、要不要劝他去医院,
+ * 由 providers/checkup.ts 的数据行和 Evaluator 的 checkup_* 规则管。
  * context 区块由 providers 产出,这里只做通用渲染,不再随数据源增减而改。
  * v18:「别分点」改成「别用第一第二分点；具体动作就用 `- [ ]` 一行一条(2~4 条)」——前端把
  * task list 渲染成可勾选条目(client/pr/Checklist.tsx),清单式建议才落得下地;只改这一句,
@@ -34,7 +36,7 @@
 
 // v17:条件注入 + 事实块开闭标记。常驻基座只留身份/口吻/通用边界,
 // 赛事与同步口径按本轮能力拼装(见 conditionalRules),上下文块包成 <kind>…</kind>。
-export const PR_CHAT_PROMPT_VERSION = 'pr-chat-v21'
+export const PR_CHAT_PROMPT_VERSION = 'pr-chat-v22'
 
 /**
  * 条件注入的口径:只有本轮真的存在对应能力/数据时才拼进提示词(对齐 Codex 的
@@ -83,7 +85,7 @@ export function buildChatSystemPrompt(input: ChatSystemPromptInput = {}) {
 - 直接接他这句话；能一句说清就一句，别客套、别复述他的问题。他换了话题就只答新的，别把上一轮的安排续在后面。别每次都同一个开场白。
 - 关于他本人和他身边环境的事，只依据给你的「事实 / 长期记忆 / 训练知识 / 身体数据 / 环境信息」说话；没依据就说不确定，别编睡眠、HRV、步数、偏好、伤病、目标或训练记录，也别编天气、空气、几点下雨这类数值。路线路况细节同理，没依据就别断言，给一般性提醒就好。
 - 世界常识可以直接用（高温补水、下雨路滑、雾霾少出门跑），不算编造——但落到具体数值（几度、AQI 多少）必须来自背景资料或工具结果。
-- 上下文只是就近快照：更早的记录、别的类型、趋势、某天或比赛那天的天气，用工具查（运动记录 query_activities、身体 query_health_daily、天气 query_weather、看路线图 show_route_map），查过确实没有才说没有。赛事名称别猜，别让他自己去翻 APP。
+- 上下文只是就近快照：更早的记录、别的类型、趋势、某天或比赛那天的天气，用工具查（运动记录 query_activities、身体 query_health_daily、体检 query_checkup、天气 query_weather、看路线图 show_route_map），查过确实没有才说没有。赛事名称别猜，别让他自己去翻 APP。
 - 他提到具体某一天或某次运动，先把那天查齐再开口（当次记录、当天身体、当天天气）；查到什么用什么，查不到就明说「这个我没数据」——不许拿今天的天气或常识顶替。
 - 「跑不跑/怎么跑」心里过三样：身体（恢复、最近负荷、伤痛）、环境（天气、空气、时段）、计划（比赛日期、课表节奏）。有显著信号才讲那一项，都正常就别硬凑。
 - 他报出疼痛或身体异常（胸口疼、头晕恶心、心率飙高这类）：先让他停下来或降强度；然后**必须带一句**「不缓解/加重就尽快就医」，这句不能省。措辞用「像是/可能是」，不说「就是 XX」——你不是医生，不下诊断、不给药物剂量。
@@ -159,6 +161,8 @@ export function buildChatRewriteNote(warnings: string[]) {
   const hints: Record<string, string> = {
     medical_risk_language: '别下诊断、别给药物剂量,疼痛只说「像是/可能是」并提醒不缓解就就医',
     overconfident_personality_claim: '别把他的偶发状态说成性格/天生/一直如此',
+    checkup_item_missed: '体检里超得最多的那项你没讲到;按背景里「体检报告」第一条补上,把数值和参考范围说清楚',
+    checkup_no_doctor: '体检有明显超出范围的项,你没劝他去看医生;补一句近期去医院看,说清挂什么科',
     violates_user_correction: '你踩了他明确说过「不要默认/别纠正」的点',
     unsupported_recovery_claim: '没有睡眠/HRV/静息心率数据,却给了具体数字或评价;改成如实说还没有这项数据',
     unsupported_habit_claim: '没有记忆依据,别断言他的习惯',

@@ -1,17 +1,17 @@
 import { useCallback, useEffect, useState } from 'react'
 
-import { AuthError, clearThreads, downloadCsv, fetchAccount } from './data'
+import { AuthError, clearThreads, deleteCheckup, downloadCsv, fetchAccount, fetchCheckups } from './data'
 import { dayLabel, fullDayLabel } from './format'
 import PageShell, { PageError, PageSkeleton } from './PageShell'
 import { navigate } from './router'
 import { setThemeMode, THEME_MODES, useThemeMode } from './theme-mode'
-import type { AccountInfo } from './types'
+import type { AccountInfo, CheckupSummary } from './types'
 
 type State =
   | { kind: 'loading' }
   | { kind: 'auth' }
   | { kind: 'error'; message: string }
-  | { kind: 'ready'; data: AccountInfo }
+  | { kind: 'ready'; data: AccountInfo; checkups: CheckupSummary[] }
 
 /**
  * 设置页 = 「访问与数据」。
@@ -29,8 +29,8 @@ export default function SettingsPage() {
   const load = useCallback(async () => {
     setState({ kind: 'loading' })
     try {
-      const data = await fetchAccount()
-      setState({ kind: 'ready', data })
+      const [data, checkups] = await Promise.all([fetchAccount(), fetchCheckups()])
+      setState({ kind: 'ready', data, checkups })
     } catch (error) {
       if (error instanceof AuthError) setState({ kind: 'auth' })
       else setState({ kind: 'error', message: error instanceof Error ? error.message : '加载失败' })
@@ -68,6 +68,20 @@ export default function SettingsPage() {
     }
   }
 
+  async function onDeleteCheckup(checkup: CheckupSummary) {
+    if (!window.confirm(`删除${checkup.date ? ` ${checkup.date} 的` : '这份'}体检报告？以后聊天不再参考它，已经聊过的内容还在对话里。`)) return
+    setBusy(true)
+    try {
+      await deleteCheckup(checkup.id)
+      setNotice('已删除')
+      await load()
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : '删除失败')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return (
     <PageShell title="设置" onBack={() => navigate('#/records')}>
       {/* 主题只存在这台设备上,不用等接口,没登录也能改 */}
@@ -100,6 +114,24 @@ export default function SettingsPage() {
               </button>
             }
           />
+
+          <div className="pr-grp">体检报告</div>
+          {state.checkups.length === 0 ? (
+            <Row title="还没有体检报告" hint="在对话里点「＋」传 PDF，只存指标，不存原件" value="" />
+          ) : (
+            state.checkups.map(checkup => (
+              <Row
+                key={checkup.id}
+                title={checkup.date ?? '日期没读到'}
+                hint={`共 ${checkup.total} 项 · ${checkup.outOfRange ? `${checkup.outOfRange} 项超出范围` : '数值都在范围内'}`}
+                action={
+                  <button type="button" className="pr-btn" onClick={() => void onDeleteCheckup(checkup)} disabled={busy}>
+                    删除
+                  </button>
+                }
+              />
+            ))
+          )}
 
           <div className="pr-grp">数据源</div>
           {state.data.sources.length === 0 ? (

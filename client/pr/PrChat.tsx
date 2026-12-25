@@ -20,6 +20,7 @@ import ThreadDrawer from './ThreadDrawer'
 import type { Thread } from './types'
 import { useChatSend } from './useChatSend'
 import { useThreadHistory } from './useThreadHistory'
+import { useUploads } from './useUploads'
 
 /**
  * PR 对话 H5(手机优先,完整多会话 chat)。RunPaceFlow 品牌:黑白极简 + 荧光绿强调色 + 真实 logo。
@@ -41,7 +42,6 @@ export default function PrChatPage() {
   const [threadId, setThreadId] = useState<string | null>(null)
   const [input, setInput] = useState('')
   const [sending, setSending] = useState(false)
-  const [uploading, setUploading] = useState(false)
   const [pendingImageUrl, setPendingImageUrl] = useState<string | null>(null)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
@@ -276,22 +276,7 @@ export default function PrChatPage() {
     if (!(await fetchThreads())) showNotice('会话列表没刷新成功,显示的是本地结果')
   }
 
-  async function uploadFile(file: File) {
-    if (!token) return
-    setUploading(true)
-    try {
-      const fd = new FormData()
-      fd.append('file', file)
-      const r = await fetch('/api/pr/upload', { method: 'POST', headers: authHeader(), body: fd })
-      const j = await r.json().catch(() => ({}) as { url?: string; error?: string })
-      if (!r.ok) { showNotice(j.error || '上传失败'); return }
-      setPendingImageUrl(j.url ?? null)
-    } catch {
-      showNotice('上传失败,网络错误')
-    } finally {
-      setUploading(false)
-    }
-  }
+  const { uploading, uploadImage, uploadCheckup } = useUploads({ authHeader, onAuthError, onFail: showNotice })
 
   const sendMessage = useChatSend({
     authHeader,
@@ -339,17 +324,29 @@ export default function PrChatPage() {
     void sendMessage({ text, imageUrl: pendingImageUrl })
   }
 
+  /** 传上去读出指标,连同输入框里已经写好的话一起发出。 */
+  async function sendReport(file: File) {
+    const gen = genRef.current
+    const checkupId = await uploadCheckup(file)
+    // 读报告时切走了会话,就别发到别的会话里;报告已经存下,PR 照样知道
+    if (!checkupId || genRef.current !== gen) return
+    const text = textareaRef.current?.value.trim() ?? ''
+    setInput('')
+    if (textareaRef.current) textareaRef.current.style.height = 'auto'
+    void sendMessage({ text, imageUrl: null, checkupId })
+  }
+
   /** 身体数据同步到了:把最后问的那句原样再问一遍 */
   function askAgain() {
     const last = messages.findLast(m => m.role === 'user')
     if (!last || sending || !token || authError) return
-    void sendMessage({ text: last.content, imageUrl: last.imageUrl ?? null })
+    void sendMessage({ text: last.content, imageUrl: last.imageUrl ?? null, checkupId: last.checkupId })
   }
 
   function retry(id: string) {
     const target = messages.find(m => m.id === id)
     if (!target || sending || uploading || !token || authError) return
-    void sendMessage({ text: target.content, imageUrl: target.imageUrl ?? null, retryOf: target })
+    void sendMessage({ text: target.content, imageUrl: target.imageUrl ?? null, checkupId: target.checkupId, retryOf: target })
   }
 
   if (ready && !token) {
@@ -446,6 +443,7 @@ export default function PrChatPage() {
           onRetry={retry}
           onAskAgain={askAgain}
           onReloadHistory={() => { if (threadId) void loadMessages(threadId) }}
+          onContentGrow={keepPinned}
         />
       </div>
 
@@ -478,7 +476,8 @@ export default function PrChatPage() {
         notice={notice}
         pendingImageUrl={pendingImageUrl}
         onClearImage={() => setPendingImageUrl(null)}
-        onPickFile={file => void uploadFile(file)}
+        onPickFile={file => void uploadImage(file).then(url => { if (url) setPendingImageUrl(url) })}
+        onPickReport={file => void sendReport(file)}
         token={token}
       />
     </div>

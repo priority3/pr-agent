@@ -25,13 +25,13 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string): Promise<T> {
+async function request<T>(path: string, method = 'GET'): Promise<T> {
   const token = readStoredToken()
   if (!token) throw new AuthError()
 
   let r: Response
   try {
-    r = await fetch(path, { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' })
+    r = await fetch(path, { method, headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' })
   } catch {
     throw new ApiError(0, '网络不通')
   }
@@ -51,6 +51,9 @@ export const fetchRecords = () => request<{ week: import('./types').WeekSummary;
 export const fetchRecord = (id: string) => request<import('./types').ActivityDetail>(`/api/pr/data/records/${encodeURIComponent(id)}`)
 export const fetchRoute = (id: string) => request<import('./types').ActivityRoute>(`/api/pr/data/records/${encodeURIComponent(id)}/route`)
 export const fetchHealthStatus = () => request<import('./types').HealthStatus>('/api/pr/data/health-status')
+export const fetchCheckup = (id: string) => request<import('./types').Checkup>(`/api/pr/checkups/${encodeURIComponent(id)}`)
+export const fetchCheckups = async () => (await request<{ checkups: import('./types').CheckupSummary[] }>('/api/pr/checkups')).checkups
+export const deleteCheckup = (id: string) => request<{ deleted: boolean }>(`/api/pr/checkups/${encodeURIComponent(id)}`, 'DELETE')
 export const fetchAccount = () => request<import('./types').AccountInfo>('/api/pr/data/account')
 
 /** 清空全部对话(危险区)。返回删掉的会话数。 */

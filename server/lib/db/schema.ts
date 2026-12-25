@@ -329,6 +329,15 @@ export const racePlans = sqliteTable('race_plans', {
   updatedAt: integer('updated_at', { mode: 'timestamp' }).notNull().default(sql`(unixepoch())`),
 })
 
+/** 体检报告读出来的指标和结论。原件不存,姓名、体检号、机构也不存。 */
+export const healthCheckups = sqliteTable('health_checkups', {
+  id: text('id').primaryKey(),
+  /** 体检日期 YYYY-MM-DD;报告里没找到为 null */
+  date: text('date'),
+  contentJson: text('content_json').notNull(),
+  createdAt: integer('created_at', { mode: 'timestamp' }).notNull().default(sql`(unixepoch())`),
+})
+
 export const healthDailyMetrics = sqliteTable('health_daily_metrics', {
   id: text('id').primaryKey(),
   date: text('date').notNull(),

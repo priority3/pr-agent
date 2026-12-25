@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 
 import AuthImage from './AuthImage'
+import CheckupCard from './CheckupCard'
 import Checklist from './Checklist'
 import HealthSyncAction from './HealthSyncAction'
 import { splitChecklist } from './tasklist'
@@ -30,6 +31,8 @@ interface Props {
   /** 数据同步到了之后,把刚才那句再问一遍 */
   onAskAgain: () => void
   onReloadHistory: () => void
+  /** 消息里的卡片晚一步加载出来、把内容撑高了 */
+  onContentGrow: () => void
 }
 
 /**
@@ -72,7 +75,7 @@ export default function MessageList(props: Props) {
             return (
               <div key={m.id} className="pr-msg flex flex-col items-end" style={{ animationDelay: delay }}>
                 <div
-                  className="max-w-[78%] overflow-hidden"
+                  className={m.checkupId ? 'w-full max-w-[420px] overflow-hidden' : 'max-w-[78%] overflow-hidden'}
                   style={{
                     background: 'var(--pr-user-card)',
                     color: 'var(--pr-text)',
@@ -82,7 +85,8 @@ export default function MessageList(props: Props) {
                   }}
                 >
                   {m.imageUrl && <AuthImage url={m.imageUrl} token={token} alt="图片" className="block max-h-72 w-full object-cover" />}
-                  {m.content && m.content !== '[图片]' && (
+                  {m.checkupId && <CheckupCard id={m.checkupId} onReady={props.onContentGrow} />}
+                  {m.content && m.content !== '[图片]' && m.content !== '[体检报告]' && (
                     <div className="whitespace-pre-wrap break-words px-3 py-2 text-[14px] leading-[1.65]">{m.content}</div>
                   )}
                 </div>

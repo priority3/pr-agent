@@ -28,6 +28,7 @@ import {
   buildChatSystemPrompt,
   buildRuleBasedChatReply,
 } from './prompts-chat'
+import type { CheckupBlockData } from './providers/checkup'
 import type { HealthBlockData } from './providers/health'
 import { executeProviderTool, loadContextBlocks, providerTools } from './providers/registry'
 import { runInChatTurn, type ChatTurnContext } from './chat-turn'
@@ -62,6 +63,8 @@ export interface ChatWithPrInput {
   message: string
   threadId?: string | null
   imageUrl?: string | null
+  /** 刚传上来的体检报告(见 routes/checkups.ts)。 */
+  checkupId?: string | null
   /** 流式增量回调(thinking/text/tool/text_reset),透传给 FriendPersona;重写轮不流。 */
   onStream?: (evt: PrStreamEvent) => void
 }
@@ -83,6 +86,7 @@ async function chatWithPrInner(input: ChatWithPrInput, rootSpan: Span) {
 
   // 图片附件(如有):读盘 → base64 供视觉模型;imageUrl 存进消息 contextJson 以便历史重现。
   const imageUrl = input.imageUrl || null
+  const checkupId = input.checkupId || undefined
   let images: ChatImage[] = []
   if (imageUrl) {
     const name = uploadNameFromUrl(imageUrl)
@@ -94,7 +98,7 @@ async function chatWithPrInner(input: ChatWithPrInput, rootSpan: Span) {
     threadId = generateId('thread')
     await db.insert(conversationThreads).values({
       id: threadId,
-      title: titleFromMessage(input.message),
+      title: titleFromMessage(input.message || (checkupId ? '体检报告' : '')),
       lastMessageAt: now,
     })
   } else {
@@ -136,8 +140,8 @@ async function chatWithPrInner(input: ChatWithPrInput, rootSpan: Span) {
     threadId,
     runId,
     role: 'user',
-    content: input.message.trim() || '[图片]',
-    contextJson: imageUrl ? serialize({ imageUrl }) : null,
+    content: input.message.trim() || (checkupId ? '[体检报告]' : '[图片]'),
+    contextJson: imageUrl || checkupId ? serialize({ imageUrl: imageUrl ?? undefined, checkupId }) : null,
     createdAt: now,
   })
 
@@ -159,6 +163,7 @@ async function chatWithPrInner(input: ChatWithPrInput, rootSpan: Span) {
           message: input.message,
           today,
           hasImage: images.length > 0,
+          checkupId,
           sessionId,
           runId,
         }),
@@ -186,6 +191,7 @@ async function chatWithPrInner(input: ChatWithPrInput, rootSpan: Span) {
     const knowledge = (blockData.get('knowledge') as KnowledgeContext[] | undefined) ?? []
     const profile = blockData.get('profile') as CompanionProfileContext | undefined
     const healthData = blockData.get('health') as HealthBlockData | undefined
+    const checkup = blockData.get('checkup') as CheckupBlockData | undefined
     const activityData = blockData.get('activities') as
       | { recentActivityCount: number; lastRunDaysAgo: number | null }
       | undefined
@@ -200,7 +206,7 @@ async function chatWithPrInner(input: ChatWithPrInput, rootSpan: Span) {
 
     // 当前这轮 = <context> 背景块 + 用户原话;若历史末尾已是 user(上一轮 assistant 落库失败),合并进去保持交替
     const contextTurn = buildChatContextTurn({
-      message: input.message,
+      message: input.message || (checkupId ? '(发来一份体检报告)' : ''),
       today,
       blocks: [
         ...blocks.map(block => ({ kind: block.kind ?? block.key, title: block.title, lines: block.lines })),
@@ -248,6 +254,7 @@ async function chatWithPrInner(input: ChatWithPrInput, rootSpan: Span) {
     const evalFacts: ChatEvalContext = {
       userMessage: input.message,
       hasHealth: healthData?.hasHealth ?? false,
+      checkup,
       hasMemoryOrHabit: memoryItems.length > 0 || (profile?.trainingPreferences.length ?? 0) > 0,
       doNotAssume: profile?.doNotAssume ?? [],
       hasEnvironment: envData?.hasEnvironment ?? false,

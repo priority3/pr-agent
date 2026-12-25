@@ -10,6 +10,7 @@ import { createHookHost, type WaterfallHook } from '@/lib/events'
 import type { PrModelToolSpec } from '../model'
 
 import { activitiesProvider } from './activities'
+import { checkupProvider } from './checkup'
 import { environmentProvider } from './environment'
 import { healthProvider } from './health'
 import { knowledgeProvider } from './knowledge'
@@ -26,6 +27,7 @@ export const PR_CONTEXT_PROVIDERS: ContextProvider[] = [
   profileProvider,
   knowledgeProvider,
   healthProvider,
+  checkupProvider,
   activitiesProvider,
   raceGoalsProvider,
   environmentProvider,

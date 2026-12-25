@@ -25,6 +25,8 @@ export interface ChatEvalContext {
   raceLookupDone?: boolean
   /** 路线图:shown = 已挂在这条回复下面;none = 查过、那次确实没有轨迹;not_called = 没查过。 */
   routeMap?: 'shown' | 'none' | 'not_called'
+  /** 体检报告:他是不是刚发来,以及明显超出范围的项。 */
+  checkup?: { justSent: boolean; serious: string[] }
 }
 
 const NOT_YET = '(?:还没|还未|尚未|没有|没|未)(?:有)?(?:正式|对外)?(?:在[^，。]{1,8}?)?(?:公布|发布|官宣|公开|定)'
@@ -172,6 +174,16 @@ function checkImplausibleUnits(content: string, warnings: string[]) {
   }
 }
 
+/** 刚发来体检报告时,超得多的项必须讲到,也必须劝他去看医生。平时聊天不强求。 */
+function checkCheckup(content: string, ctx: ChatEvalContext, warnings: string[]) {
+  const { justSent, serious } = ctx.checkup ?? { justSent: false, serious: [] }
+  if (!justSent || !serious.length) return
+  // Reason: 报告上写「总胆固醇」「血清尿酸」,他口头只会说「胆固醇」「尿酸」,别因为少个前缀就判漏讲、白白重写。
+  const spoken = serious[0].replace(/^(?:血清|血浆|空腹|总)(?=.{2})/, '')
+  if (!content.includes(spoken)) warnings.push('checkup_item_missed')
+  if (!/医院|医生|就医|就诊|门诊|挂.{0,8}科/.test(content)) warnings.push('checkup_no_doctor')
+}
+
 /**
  * Evaluator node for chat replies (FriendPersona 输出的对话回复).
  * Chat is short and free-form, so unlike activity reviews we don't require a specific
@@ -184,9 +196,12 @@ export function evaluateChatReply(content: string, ctx: ChatEvalContext): Evalua
   if (!content.trim()) {
     return { passed: false, warnings: ['empty'] }
   }
-  if (/(诊断|处方|必须吃药|停止所有运动|严重疾病)/.test(content)) {
+  // 「这不是诊断」「让医生诊断」是在守边界,不算越界
+  const claims = content.replace(/(?:不是|不算|不能|没法|不下|不做|代替|替代)[^，。！？\n]{0,6}诊断|医生[^，。！？\n]{0,8}诊断/g, '')
+  if (/(诊断|处方|必须吃药|停止所有运动|严重疾病)/.test(claims)) {
     warnings.push('medical_risk_language')
   }
+  checkCheckup(content, ctx, warnings)
   if (/(你就是|你一直|你总是|性格|天生|肯定是)/.test(content)) {
     warnings.push('overconfident_personality_claim')
   }

@@ -10,6 +10,8 @@ export interface Msg {
   role: 'user' | 'assistant'
   content: string
   imageUrl?: string | null
+  /** 这条消息发来的体检报告 */
+  checkupId?: string | null
   /** 模型思考过程(流式收集);流式期间实时显示,出正文后收起成「已思考 Ns」胶囊 */
   thinking?: string
   thinkingSeconds?: number
@@ -72,6 +74,7 @@ export interface ServerMsg {
   role: string
   content: string
   imageUrl?: string | null
+  checkupId?: string | null
   healthSync?: HealthSync | null
   routeActivityIds?: string[]
 }
@@ -123,6 +126,36 @@ export interface ActivityRoute {
   along: number[]
   /** 每公里分段,从 0 米起首尾相接;pace 秒/公里 */
   splits: Array<{ kilometer: number; distance: number; pace: number; heartRate: number | null }>
+}
+
+/** 体检里的一项 */
+export interface CheckupEntry {
+  name: string
+  value: string
+  unit: string | null
+  range: string | null
+  flag: 'high' | 'low' | 'abnormal' | null
+  /** 「高出上限 62%」;正常为 null */
+  note: string | null
+  serious: boolean
+}
+
+/** 一份体检报告(/api/pr/checkups/:id) */
+export interface Checkup {
+  id: string
+  date: string | null
+  total: number
+  outOfRange: CheckupEntry[]
+  conclusions: string[]
+  sections: Array<{ name: string; items: CheckupEntry[]; findings: Array<{ name: string; text: string }> }>
+}
+
+/** 设置页列表里的一份 */
+export interface CheckupSummary {
+  id: string
+  date: string | null
+  total: number
+  outOfRange: number
 }
 
 /** 账号/数据概况(/api/pr/data/account) */

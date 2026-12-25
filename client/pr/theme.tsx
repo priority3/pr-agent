@@ -136,6 +136,11 @@ html[data-pr-theme="dark"] .pr{
 .pr .pr-table tr:last-child td{border-bottom:0}
 .pr .pr-table .is-num{text-align:right}
 .pr .pr-caption{font-size:11px;font-weight:600;color:var(--pr-text-2);margin:26px 0 8px}
+/* 点开才看的一组(体检报告的科室) */
+.pr .pr-fold summary{list-style:none;cursor:pointer}
+.pr .pr-fold summary::-webkit-details-marker{display:none}
+.pr .pr-fold-mark{color:var(--pr-muted);transition:transform .2s var(--pr-ease)}
+.pr .pr-fold[open] .pr-fold-mark{transform:rotate(90deg)}
 /* 按钮:主按钮深色实心,强调色不当按钮底色 */
 .pr .pr-btn{display:inline-flex;align-items:center;justify-content:center;height:34px;padding:0 14px;border-radius:9px;border:1px solid var(--pr-line-strong);background:transparent;color:var(--pr-text);font-size:13px;transition:transform .25s var(--pr-spring),opacity .2s}
 .pr .pr-btn:active{transform:scale(.97)}

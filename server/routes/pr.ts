@@ -51,17 +51,18 @@ pr.post('/chat', withPrChatAuth, async c => {
     return c.json({ error: 'Invalid JSON body' }, 400)
   }
 
-  // message 或 imageUrl 至少有一个(允许只发图片)。
+  // 文字、图片、体检报告至少有一样。
   const message = typeof body.message === 'string' ? body.message : ''
   const imageUrl = typeof body.imageUrl === 'string' ? body.imageUrl : null
-  if (!message.trim() && !imageUrl) {
-    return c.json({ error: 'message or imageUrl required' }, 400)
+  const checkupId = typeof body.checkupId === 'string' ? body.checkupId : null
+  if (!message.trim() && !imageUrl && !checkupId) {
+    return c.json({ error: 'message, imageUrl or checkupId required' }, 400)
   }
   const threadId = typeof body.threadId === 'string' ? body.threadId : null
 
   // 非流式路径:原有行为,一次性 JSON(旧客户端/微信回调等继续可用)。
   if (body.stream !== true) {
-    const result = await chatWithPr({ message, threadId, imageUrl })
+    const result = await chatWithPr({ message, threadId, imageUrl, checkupId })
     return c.json(result)
   }
 
@@ -95,6 +96,7 @@ pr.post('/chat', withPrChatAuth, async c => {
           message,
           threadId,
           imageUrl,
+          checkupId,
           onStream: evt => {
             if (evt.type === 'thinking') send('thinking', { delta: evt.delta })
             else if (evt.type === 'text') {

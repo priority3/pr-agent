@@ -34,6 +34,7 @@ interface Deps {
 export interface SendInput {
   text: string
   imageUrl: string | null
+  checkupId?: string | null
   /** 重试:复用原用户气泡,而不是再追加一条 */
   retryOf?: Msg
 }
@@ -58,7 +59,7 @@ function retryReset(ms: Msg[], id: string): Msg[] {
  * 所有状态写入都过 gen 校验,过期回包直接丢弃。
  */
 export function useChatSend(deps: Deps) {
-  return async function send({ text, imageUrl, retryOf }: SendInput) {
+  return async function send({ text, imageUrl, checkupId = null, retryOf }: SendInput) {
     const { genRef, abortRef, setMessages, setSending, setAuthError, threadId } = deps
     const gen = genRef.current
     const alive = () => genRef.current === gen
@@ -67,7 +68,7 @@ export function useChatSend(deps: Deps) {
     const isNew = !threadId
     const userId = retryOf ? retryOf.id : newId()
     if (retryOf) setMessages(ms => retryReset(ms, userId))
-    else setMessages(ms => [...ms, { id: userId, role: 'user', content: text, imageUrl, status: 'sending' }])
+    else setMessages(ms => [...ms, { id: userId, role: 'user', content: text, imageUrl, checkupId, status: 'sending' }])
     setSending(true)
     deps.onStart()
     const controller = new AbortController()
@@ -145,7 +146,7 @@ export function useChatSend(deps: Deps) {
       const r = await fetch('/api/pr/chat', {
         method: 'POST',
         headers: { ...deps.authHeader(), 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: text, threadId, imageUrl, stream: true }),
+        body: JSON.stringify({ message: text, threadId, imageUrl, checkupId, stream: true }),
         signal: controller.signal,
       })
       if (r.status === 401) {

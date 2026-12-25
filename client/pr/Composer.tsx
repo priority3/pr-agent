@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent, type RefObject } from 'react'
 
 import AuthImage from './AuthImage'
-import { CameraIcon, CloseIcon, ImageIcon, PlusIcon, SendIcon, Spinner, StopIcon } from './icons'
+import { CameraIcon, CloseIcon, ImageIcon, PlusIcon, ReportIcon, SendIcon, Spinner, StopIcon } from './icons'
 
 interface Props {
   containerRef: RefObject<HTMLDivElement | null>
@@ -20,6 +20,8 @@ interface Props {
   pendingImageUrl: string | null
   onClearImage: () => void
   onPickFile: (file: File) => void
+  /** 选好体检报告 PDF:传上去就直接发出,不用再点发送 */
+  onPickReport: (file: File) => void
   /** 取图要带的设备令牌(见 AuthImage) */
   token: string | null
 }
@@ -30,6 +32,7 @@ export default function Composer(props: Props) {
   const [attachOpen, setAttachOpen] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
   const cameraRef = useRef<HTMLInputElement>(null)
+  const reportRef = useRef<HTMLInputElement>(null)
 
   // 附件菜单点外即关(容器有 backdrop-filter,fixed 遮罩会被夹在里面,改用全局监听)
   useEffect(() => {
@@ -56,9 +59,9 @@ export default function Composer(props: Props) {
     el.style.height = `${Math.min(el.scrollHeight, 128)}px`
   }
 
-  function pick(e: ChangeEvent<HTMLInputElement>) {
+  function pick(e: ChangeEvent<HTMLInputElement>, onPick = props.onPickFile) {
     const f = e.target.files?.[0]
-    if (f) props.onPickFile(f)
+    if (f) onPick(f)
     e.target.value = ''
   }
 
@@ -74,8 +77,9 @@ export default function Composer(props: Props) {
           {props.notice}
         </div>
       )}
-      <input ref={cameraRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={pick} />
-      <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={pick} />
+      <input ref={cameraRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={e => pick(e)} />
+      <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={e => pick(e)} />
+      <input ref={reportRef} type="file" accept="application/pdf,.pdf" className="hidden" onChange={e => pick(e, props.onPickReport)} />
       <div className="pr-composer flex flex-col rounded-[14px]">
         {pendingImageUrl && (
           <div className="flex px-3 pt-3">
@@ -95,17 +99,20 @@ export default function Composer(props: Props) {
               disabled={uploading || sending || disabled}
               className={`pr-tap pr-plus flex h-[26px] w-[26px] items-center justify-center rounded-[7px] disabled:opacity-40 ${attachOpen ? 'pr-plus-open' : ''}`}
               style={{ color: 'var(--pr-text-2)' }}
-              aria-label="添加图片"
+              aria-label="添加图片或体检报告"
             >
               {uploading ? <Spinner size={19} /> : <PlusIcon size={20} />}
             </button>
             {attachOpen && (
-              <div className="pr-pop pr-menu absolute bottom-11 left-0 flex w-32 flex-col rounded-2xl p-1" style={{ background: 'var(--pr-bg)', border: '1px solid var(--pr-line)', boxShadow: '0 8px 28px rgba(0,0,0,.16)' }}>
+              <div className="pr-pop pr-menu absolute bottom-11 left-0 flex w-36 flex-col rounded-2xl p-1" style={{ background: 'var(--pr-bg)', border: '1px solid var(--pr-line)', boxShadow: '0 8px 28px rgba(0,0,0,.16)' }}>
                 <button type="button" onClick={() => { setAttachOpen(false); cameraRef.current?.click() }} className="pr-tap flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-sm" style={{ color: 'var(--pr-text)' }}>
                   <CameraIcon size={17} className="shrink-0" />拍照
                 </button>
                 <button type="button" onClick={() => { setAttachOpen(false); fileRef.current?.click() }} className="pr-tap flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-sm" style={{ color: 'var(--pr-text)' }}>
                   <ImageIcon size={17} className="shrink-0" />相册
+                </button>
+                <button type="button" onClick={() => { setAttachOpen(false); reportRef.current?.click() }} className="pr-tap flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-sm" style={{ color: 'var(--pr-text)' }}>
+                  <ReportIcon size={17} className="shrink-0" />体检报告
                 </button>
               </div>
             )}

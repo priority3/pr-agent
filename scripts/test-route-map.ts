@@ -1,5 +1,5 @@
 /**
- * 聊天里的路线图回归测试:坐标转换、找哪一次、挂图与落库、取轨迹接口、评审口径、画框计算。
+ * 聊天里的路线图回归测试:坐标转换、里程与分段、找哪一次、挂图与落库、取轨迹接口、评审口径、画框与点选计算。
  * 用法:bun run scripts/test-route-map.ts
  * 全程使用临时库 + 本机假模型服务,不联网。用到的坐标是公开样例,不是真实轨迹。
  */
@@ -50,7 +50,7 @@ Object.assign(process.env, {
 delete process.env.DATABASE_AUTH_TOKEN
 
 const { getActivitiesDb } = await import('../server/lib/db/client')
-const { activities } = await import('../server/lib/db/schema')
+const { activities, splits } = await import('../server/lib/db/schema')
 const { chatWithPr } = await import('../server/lib/pr/chat')
 const { createChatInvite, redeemChatInvite } = await import('../server/lib/pr/chat-access')
 const { buildChatHistory } = await import('../server/lib/pr/chat-history')
@@ -59,11 +59,12 @@ const { listConversationMessages } = await import('../server/lib/pr/conversation
 const { evaluateChatReply } = await import('../server/lib/pr/evaluator')
 const { gcj02ToWgs84, wgs84ToGcj02 } = await import('../server/lib/pr/gcj02')
 const { executeProviderTool } = await import('../server/lib/pr/providers/registry')
-const { getActivityRoute, parseRoutePoints } = await import('../server/lib/pr/route-map')
+const { buildTrack, getActivityRoute } = await import('../server/lib/pr/route-map')
 const { shanghaiDate, shiftDate } = await import('../server/lib/pr/shanghai-time')
 const { calculateDistance } = await import('../server/lib/utils')
 const { default: prData } = await import('../server/routes/pr-data')
-const { fitRoute } = await import('../client/pr/route-view')
+const { fitCamera, place, project } = await import('../client/pr/route-view')
+const { barHeights, buildSegments, describeSegment, kilometerMarks, locateSegment, sliceLine } = await import('../client/pr/route-segments')
 
 let checks = 0
 async function check(name: string, fn: () => void | Promise<void>) {
@@ -86,6 +87,12 @@ const SAMPLES = [
 /** 北京那个样例点附近的一小段,Keep 存的是加偏后的坐标。 */
 const BEIJING = SAMPLES[2]
 const TRACK = Array.from({ length: 40 }, (_, i): [number, number] => [BEIJING.gcj.lat + i * 0.0003, BEIJING.gcj.lng + (i % 7) * 0.0002])
+
+/** 只有抽稀坐标、没有完整轨迹时的取点。 */
+const thinned = (raw: string | null, source: string) => buildTrack(null, raw, source).points
+/** 往正北走的完整轨迹:每个点隔 10 米左右,左右来回晃,抽稀后会明显变短。 */
+const wiggle = (count: number) => Array.from({ length: count }, (_, i): [number, number] => [30 + i * 0.00008, 104 + (i % 2) * 0.00005])
+const toGpx = (points: Array<[number, number]>) => `<gpx><trk><trkseg>${points.map(([lat, lng]) => `<trkpt lat="${lat}" lon="${lng}"><ele>1</ele></trkpt>`).join('')}</trkseg></trk></gpx>`
 
 const activity = (id: string, ago: number, extra: Partial<typeof activities.$inferInsert> = {}) => {
   const startTime = new Date(Date.parse(`${day(ago)}T18:30:00+08:00`))
@@ -114,12 +121,89 @@ try {
   })
   await check('只有 Keep 的要转,Strava 的不动;坏数据、没定上位的 (0,0) 跳过', () => {
     const raw = JSON.stringify([[BEIJING.gcj.lat, BEIJING.gcj.lng], [0, 0], [91, 10], ['a', 1], null, [1]])
-    const keep = parseRoutePoints(raw, 'keep')
+    const keep = thinned(raw, 'keep')
     assert.equal(keep.length, 1)
     assert(meters({ lat: keep[0][0], lng: keep[0][1] }, BEIJING.wgs) < 1)
-    const strava = parseRoutePoints(raw, 'strava')
+    const strava = thinned(raw, 'strava')
     assert(meters({ lat: strava[0][0], lng: strava[0][1] }, BEIJING.gcj) < 1)
-    for (const bad of [null, '', '{', '{}', '[]']) assert.deepEqual(parseRoutePoints(bad, 'keep'), [])
+    for (const bad of [null, '', '{', '{}', '[]']) assert.deepEqual(thinned(bad, 'keep'), [])
+  })
+
+  await check('里程按完整轨迹累加,不受抽稀影响;点数有上限,首尾都在', () => {
+    const full = wiggle(4001)
+    const real = full.reduce((sum, [lat, lng], i) => (i ? sum + meters({ lat: full[i - 1][0], lng: full[i - 1][1] }, { lat, lng }) : 0), 0)
+    const track = buildTrack(toGpx(full), JSON.stringify(full.slice(0, 5)), 'strava')
+    assert(track.points.length <= 1501 && track.points.length > 1000)
+    assert.equal(track.along.length, track.points.length)
+    assert(Math.abs(track.along.at(-1)! - real) < 1, `${track.along.at(-1)} 对不上 ${real}`)
+    assert.deepEqual([track.points[0], track.points.at(-1)], [full[0], full.at(-1)])
+    // 直接拿抽稀后的点量,会比真实里程短一截:这正是要避免的
+    const short = track.points.reduce((sum, [lat, lng], i) => (i ? sum + meters({ lat: track.points[i - 1][0], lng: track.points[i - 1][1] }, { lat, lng }) : 0), 0)
+    assert(real - short > real * 0.05)
+  })
+  await check('完整轨迹里的坏点跳过;Keep 的一样要转坐标', () => {
+    const gpx = toGpx([[0, 0], [BEIJING.gcj.lat, BEIJING.gcj.lng], [95, 1], [BEIJING.gcj.lat + 0.001, BEIJING.gcj.lng]])
+    const { points, along } = buildTrack(gpx, null, 'keep')
+    assert.equal(points.length, 2)
+    assert(meters({ lat: points[0][0], lng: points[0][1] }, BEIJING.wgs) < 1)
+    assert(Math.abs(along[1] - 111) < 2)
+    assert.deepEqual(buildTrack('不是轨迹', null, 'keep'), { points: [], along: [] })
+  })
+
+  // ── 分段与点选(纯计算) ──
+  const along = Array.from({ length: 36 }, (_, i) => i * 100) // 3.5 公里,每 100 米一个点
+  const line = along.map((value): [number, number] => [value / 10, 50]) // 从左到右一条直线,1 公里 = 100 像素
+  const splitOf = (kilometer: number, pace: number, distance = 1000, heartRate: number | null = null) => ({ kilometer, pace, distance, heartRate })
+  const three = [splitOf(1, 400), splitOf(2, 360, 1000, 150), splitOf(3, 480)]
+  await check('切段:首尾相接,剩下的零头单独一段;不到 100 米就并进前一公里', () => {
+    const segments = buildSegments({ along, splits: three })
+    assert.deepEqual(segments.map(({ kilometer, from, to }) => [kilometer, from, to]), [[1, 0, 1000], [2, 1000, 2000], [3, 2000, 3000], [null, 3000, 3500]])
+    assert.equal(segments[3].pace, null)
+    assert.equal(buildSegments({ along: along.slice(0, 31).concat(3060), splits: three }).at(-1)!.to, 3060)
+    // 没有分段、只有一段、分段比轨迹还长,都不能出错
+    assert.deepEqual(buildSegments({ along, splits: [] }), [])
+    assert.deepEqual(buildSegments({ along: [0, 500, 1040], splits: three.slice(0, 1) }), [])
+    assert.deepEqual(buildSegments({ along: along.slice(0, 16), splits: three }).map(segment => segment.to), [1000, 1500])
+  })
+  await check('截出的那段两头正好在公里处;点哪儿就是哪一段', () => {
+    assert.deepEqual([sliceLine(line, along, 950, 2050)[0], sliceLine(line, along, 950, 2050).at(-1)], [[95, 50], [205, 50]])
+    const segments = buildSegments({ along, splits: three })
+    assert.deepEqual(locateSegment(line, along, segments, [150, 58]), { index: 1, distance: 8 })
+    assert.equal(locateSegment(line, along, segments, [340, 50])!.index, 3)
+    assert.equal(locateSegment(line, along, segments, [-30, 50])!.index, 0)
+    assert.equal(locateSegment(line, along, [], [150, 50]), null)
+  })
+  await check('公里标:太密就隔几公里标一个,放大后变密,不和起终点、彼此重叠', () => {
+    const long = Array.from({ length: 211 }, (_, i) => i * 100)
+    const segments = buildSegments({ along: long, splits: Array.from({ length: 21 }, (_, i) => splitOf(i + 1, 400 + i)) })
+    const kilometers = (pixelsPerKm: number, width = 9999) => kilometerMarks(long.map(value => [(value / 1000) * pixelsPerKm, 0]), long, segments, width, 300).map(mark => mark.kilometer)
+    assert.deepEqual(kilometers(15), [5, 10, 15]) // 第 20 公里离终点只有 15 像素,让给终点
+    assert.deepEqual(kilometers(30), [5, 10, 15, 20])
+    assert.deepEqual(kilometers(100, 850), [1, 2, 3, 4, 5, 6, 7, 8]) // 放大后每公里都标,画面外的不画
+    assert.deepEqual(kilometers(100), [5, 10, 15, 20]) // 一屏标 20 个太挤
+    // 折返跑:回程和去程叠在一起,只标一遍
+    const back = long.map((value): [number, number] => [Math.min(value, 21_000 - value) / 10, 0])
+    const marks = kilometerMarks(back, long, segments, 9999, 300)
+    assert(marks.length > 0 && marks.length <= 12)
+    assert(marks.every((mark, i) => marks.slice(0, i).every(other => Math.hypot(other.at[0] - mark.at[0], other.at[1] - mark.at[1]) >= 20)))
+  })
+  await check('柱子越快越高,定位跳点封顶,没配速的为 0', () => {
+    const heights = barHeights(buildSegments({ along, splits: three }))
+    assert.deepEqual(heights.map(value => Number(value.toFixed(2))), [0.9, 1, 0.75, 0])
+    const spiked = barHeights([400, 400, 400, 40].map((pace, i) => ({ kilometer: i + 1, pace, heartRate: null, from: i, to: i + 1 })))
+    assert.deepEqual(spiked.map(value => Number(value.toFixed(3))), [0.625, 0.625, 0.625, 1])
+  })
+  await check('说明文字:和平均比快慢;骑行说时速;零头如实说没有', () => {
+    const run = { id: 'x', type: 'running', startTime: '', distance: 3500, duration: 1400, averagePace: 410 }
+    const [first, second, third, tail] = buildSegments({ along, splits: three })
+    assert.deepEqual(describeSegment(first, run), { title: '第 1 公里', detail: `6'40" · 比平均快 10 秒` })
+    assert.equal(describeSegment(second, run).detail, `6'00" · 比平均快 50 秒 · 心率 150`)
+    assert.equal(describeSegment(third, run).detail, `8'00" · 比平均慢 1 分 10 秒`)
+    assert.equal(describeSegment(third, { ...run, averagePace: 478 }).detail, `8'00" · 和平均差不多`)
+    assert.equal(describeSegment(third, { ...run, averagePace: 420 }).detail, `8'00" · 比平均慢 1 分钟`)
+    assert.equal(describeSegment(third, { ...run, averagePace: null }).detail, `8'00"`)
+    assert.equal(describeSegment({ ...third, pace: 180 }, { ...run, type: 'cycling' }).detail, '20.0 公里/时')
+    assert.deepEqual(describeSegment(tail, run), { title: '最后不到 1 公里', detail: '这段没有单独的配速' })
   })
 
   // ── 找哪一次 ──
@@ -229,19 +313,31 @@ try {
     assert.equal(body.points.length, TRACK.length)
     assert(meters({ lat: body.points[0][0], lng: body.points[0][1] }, BEIJING.wgs) < 1)
     assert.deepEqual(Object.keys(body.activity).sort(), ['averagePace', 'distance', 'duration', 'id', 'startTime', 'type'])
+    assert.deepEqual([body.along.length, body.along[0], body.splits], [TRACK.length, 0, []])
     assert.equal((await get('indoor')).status, 404)
     assert.equal((await get('nope')).status, 404)
+  })
+
+  await check('接口带上每公里分段;配速全一样说明是拿平均值填的,不给', async () => {
+    const row = (id: string, activityId: string, kilometer: number, pace: number) =>
+      ({ id, activityId, kilometer, pace, duration: Math.round(pace), distance: 1000, averageHeartRate: kilometer === 1 ? 150 : null })
+    await db.insert(splits).values([row('s2', 'run-am', 2, 390), row('s1', 'run-am', 1, 420), row('s3', 'run-pm', 1, 400), row('s4', 'run-pm', 2, 400)])
+    assert.deepEqual((await getActivityRoute('run-am'))!.splits, [
+      { kilometer: 1, distance: 1000, pace: 420, heartRate: 150 }, { kilometer: 2, distance: 1000, pace: 390, heartRate: null },
+    ])
+    assert.deepEqual((await getActivityRoute('run-pm'))!.splits, [])
   })
 
   // ── 画框 ──
   await check('路线完整落在画框里、居中,底图用的中心点和缩放与路线一致', () => {
     const shapes: Array<Array<[number, number]>> = [
-      parseRoutePoints(JSON.stringify(TRACK), 'keep'),
+      thinned(JSON.stringify(TRACK), 'keep'),
       [[30, 104], [30.5, 104.02]], [[30, 104], [30.01, 105]], [[30, 104], [30, 104]], [[-33.86, 151.2], [-33.9, 151.25]],
     ]
     for (const points of shapes) for (const [width, height] of [[343, 220], [680, 340], [300, 220]]) {
-      const view = fitRoute(points, width, height)
-      const xy = [...view.path.matchAll(/[ML](-?[\d.]+) (-?[\d.]+)/g)].map(match => [Number(match[1]), Number(match[2])])
+      const world = points.map(project)
+      const view = { ...fitCamera(world, width, height), width, height }
+      const xy = place(world, view)
       assert.equal(xy.length, points.length)
       for (const [x, y] of xy) assert(x >= 27 && x <= width - 27 && y >= 27 && y <= height - 27, `${x},${y} 出框 ${width}x${height}`)
       const middle = (index: number) => (Math.min(...xy.map(p => p[index])) + Math.max(...xy.map(p => p[index]))) / 2

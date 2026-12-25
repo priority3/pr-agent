@@ -51,6 +51,12 @@ export const ChartIcon = ({ size = 22, className }: IconProps) => (
 export const GearIcon = ({ size = 20, className }: IconProps) => (
   <svg {...svgBase(size)} className={className} aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></svg>
 )
+export const ExpandIcon = ({ size = 16, className }: IconProps) => (
+  <svg {...svgBase(size)} className={className} aria-hidden="true"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" /></svg>
+)
+export const MinusIcon = ({ size = 18, className }: IconProps) => (
+  <svg {...svgBase(size)} className={className} aria-hidden="true"><path d="M5 12h14" /></svg>
+)
 export const ChevronLeftIcon = ({ size = 20, className }: IconProps) => (
   <svg {...svgBase(size)} className={className} aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg>
 )

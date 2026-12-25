@@ -68,7 +68,7 @@ export const routeMapProvider: ContextProvider = {
     if (!shown.every(row => attachRouteMap(row.id))) return JSON.stringify({ error: '现在没法显示路线图' })
     return JSON.stringify({
       shown: shown.map(brief),
-      note: '路线图已经放在你这条回复下面,他看得到。一句话带过就好,不用描述路线长什么样(你看不到图),更别说拿不到',
+      note: '路线图已经放在你这条回复下面,他看得到,能放大;超过一公里的,图下面还有每公里配速,点某一公里图上就标出是哪段路。一句话带过就好,不用描述路线长什么样(你看不到图),更别说拿不到',
     })
   },
 }

@@ -11,6 +11,8 @@
 聊天里要某次运动的路线图时,回复下面会画出来:轨迹由页面用设备令牌向
 `/api/pr/data/records/:id/route` 取,坐标不进模型上下文;底图来自 OpenFreeMap(免密钥),
 浏览器会向它请求路线所在区域的地图数据。Keep 的轨迹是 GCJ-02,服务端转成国际标准坐标后再给页面。
+图下面有每公里配速,点一根或点路线就标出是哪段路;右上角可以全屏(拖动、缩放)、隐藏公里数字。
+每个点的里程由服务端按完整 GPX 累加,和同步时切分段用的是同一把尺子,不要改回用抽稀坐标去量。
 
 唯一的内置页面就是对话页(`/` 与 `/pr` 返回同一份 HTML)。管理界面不内置,见下「API」。
 未命中的路径落到静态托管:命中 `client/dist` 里的文件就返回该文件(`/assets/*`、`/pr-logo.png`),
@@ -44,7 +46,7 @@
 | `GET·PUT /api/pr/settings` | 会话 | AI 网关与联网搜索的运行时配置(白名单 9 键,密文落库,改完即生效免重启) |
 | `POST /api/pr/knowledge` | 会话 | 知识库文档导入(RAG) |
 | `POST /api/pr/feedback` | 会话 | 反馈事件 |
-| `GET /api/pr/data/records/:id/route` | 设备令牌 | 某次运动的路线坐标(国际标准坐标);没有轨迹返回 404 |
+| `GET /api/pr/data/records/:id/route` | 设备令牌 | 某次运动的路线坐标(国际标准坐标)、跑到每个点的里程、每公里分段;没有轨迹返回 404 |
 | `GET /api/pr/data/health-status` | 设备令牌 | 今天的身体数据到了没有(只有日期和字段名,不含读数) |
 | `GET /api/health` | 公开 | 存活探针 |
 | `GET·POST /api/health/daily` | 会话 或 `PR_ADMIN_TOKEN`;POST 另认 `HEALTH_IMPORT_TOKEN` | 健康指标查询 / 上报 |

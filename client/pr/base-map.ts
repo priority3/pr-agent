@@ -1,16 +1,19 @@
 /**
- * 路线图的底图:用地图库画一次,截成一张图片,然后把地图销毁。
+ * 聊天里路线图的底图:用地图库画一次,截成一张图片,然后把地图销毁。
  *
  * Reason: 聊天里只要「看一眼跑了哪儿」,历史里又可能挂着好几张。留着活的地图,每张都要占一份
- * 显卡资源(浏览器一共只给十几份),还会抢手指的上下滚动;截成图片两个问题都没有。
+ * 显卡资源(浏览器一共只给十几份),还会抢手指的上下滚动;截成图片两个问题都没有。要拖动、放大的话
+ * 点开全屏(RouteFullscreen.tsx),那时才有一张活的地图。
  *
  * 底图用 OpenFreeMap:免注册、不限量,国内网络能直连。试过的另外两家(2026-12):CARTO 现在要密钥,
  * 不带的话图片瓦片满屏水印;OpenStreetMap 官方的瓦片从国内服务器连不上。
  */
-const STYLES = {
+export const MAP_STYLES = {
   light: 'https://tiles.openfreemap.org/styles/positron',
   dark: 'https://tiles.openfreemap.org/styles/dark',
 }
+/** 这套深色底图偏暗,路名在手机上几乎看不清。 */
+export const DARK_MAP_FILTER = 'brightness(1.8)'
 const TIMEOUT_MS = 20_000
 
 export interface BaseMapInput {
@@ -29,8 +32,7 @@ export interface BaseMapImage {
 }
 
 export async function renderBaseMap(input: BaseMapInput, signal: AbortSignal): Promise<BaseMapImage> {
-  // 地图库有几百 KB,真要画图时才下载
-  const { Map: MapLibre } = await import('maplibre-gl')
+  const { Map: MapLibre } = await import('./map-lib')
   signal.throwIfAborted()
 
   // 必须挂在页面上才量得出大小;放到屏幕外面,用户看不到它画的过程
@@ -52,7 +54,7 @@ export async function renderBaseMap(input: BaseMapInput, signal: AbortSignal): P
 
       const current = new MapLibre({
         container,
-        style: input.dark ? STYLES.dark : STYLES.light,
+        style: input.dark ? MAP_STYLES.dark : MAP_STYLES.light,
         center: input.center,
         zoom: input.zoom,
         interactive: false,

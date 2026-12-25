@@ -10,6 +10,7 @@ export function PrThemeStyle() {
   /* 改版后:AI 回复不再用气泡底色,用户消息降为浅灰小卡(见 MessageList 顶部说明) */
   --pr-user-card:#f4f4f5;
   --pr-accent:#a3e635; --pr-accent-ink:#1a2e05; --pr-sel:#f0f0f2;
+  --pr-strip:#c9c9cf; --pr-strip-on:#5c8a12;
   --pr-danger:#d92d20; --pr-danger-bg:rgba(217,45,32,.08);
   --pr-glass:rgba(255,255,255,.78);
   --pr-skel-a:#f1f1f3; --pr-skel-b:#e4e4e8;
@@ -26,6 +27,7 @@ html[data-pr-theme="dark"] .pr{
   --pr-ai-bg:#1c1c20; --pr-ai-text:#f2f2f4; --pr-user-bg:#ededf0; --pr-user-text:#141417;
   --pr-user-card:#1e1e23;
   --pr-accent:#a3e635; --pr-accent-ink:#16240a; --pr-sel:#1c1c20;
+  --pr-strip:#4a4a52; --pr-strip-on:#a3e635;
   --pr-danger:#ff6b63; --pr-danger-bg:rgba(255,107,99,.12);
   --pr-glass:rgba(11,11,13,.72);
   --pr-skel-a:#1c1c20; --pr-skel-b:#26262c;
@@ -117,6 +119,16 @@ html[data-pr-theme="dark"] .pr{
 .pr .pr-bars i.on{background:var(--pr-accent)}
 .pr .pr-bars-x{display:flex;gap:6px;margin-top:6px;font-size:10px;color:var(--pr-muted)}
 .pr .pr-bars-x span{flex:1;text-align:center}
+/* 路线图下面的每公里配速柱:竖着滑还是滚聊天,横着滑才是挑公里 */
+.pr .pr-strip{touch-action:pan-y;cursor:pointer;color:var(--pr-muted);border-radius:6px}
+.pr .pr-strip:focus{outline:none}
+.pr .pr-strip:focus-visible{outline:2px solid var(--pr-text-2);outline-offset:3px}
+.pr .pr-strip i{width:62%;max-width:16px;border-radius:2px 2px 0 0;background:var(--pr-strip);transition:background-color .15s}
+.pr .pr-strip [data-on="1"]{color:var(--pr-text);font-weight:600}
+.pr .pr-strip [data-on="1"] i{width:86%;background:var(--pr-accent);box-shadow:0 0 0 1px var(--pr-strip-on)}
+/* 图上的小按钮和全屏弹层 */
+.pr .pr-map-btn{display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:10px;background:var(--pr-glass);border:1px solid var(--pr-line-strong);color:var(--pr-text);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+.pr .pr-map-dialog::backdrop{background:rgba(0,0,0,.4)}
 /* 表格:去竖线、数字右对齐等宽、行高靠 1px 线切 */
 .pr .pr-table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
 .pr .pr-table th{font-size:11px;font-weight:600;color:var(--pr-text-2);text-align:left;padding:0 0 8px;border-bottom:1px solid var(--pr-line-strong)}

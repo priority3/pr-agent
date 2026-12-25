@@ -119,6 +119,10 @@ export interface ActivityRoute {
   activity: Pick<RecordItem, 'id' | 'type' | 'startTime' | 'distance' | 'duration' | 'averagePace'>
   /** [纬度, 经度],国际标准坐标,按时间顺序 */
   points: Array<[number, number]>
+  /** 跑到每个点时一共多少米,和 points 一一对应 */
+  along: number[]
+  /** 每公里分段,从 0 米起首尾相接;pace 秒/公里 */
+  splits: Array<{ kilometer: number; distance: number; pace: number; heartRate: number | null }>
 }
 
 /** 账号/数据概况(/api/pr/data/account) */

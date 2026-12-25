@@ -32,6 +32,7 @@ import type { CheckupBlockData } from './providers/checkup'
 import type { HealthBlockData } from './providers/health'
 import { executeProviderTool, loadContextBlocks, providerTools } from './providers/registry'
 import { runInChatTurn, type ChatTurnContext } from './chat-turn'
+import { closeSteering, openSteering, withSteer } from './steering'
 import type { KnowledgeContext } from './rag'
 import { shanghaiClock } from './shanghai-time'
 import { readImageUpload, uploadNameFromUrl } from './uploads'
@@ -65,6 +66,8 @@ export interface ChatWithPrInput {
   imageUrl?: string | null
   /** 刚传上来的体检报告(见 routes/checkups.ts)。 */
   checkupId?: string | null
+  /** 页面给这次发送起的编号;给了才能中途插话(见 steering.ts)。 */
+  turnId?: string | null
   /** 流式增量回调(thinking/text/tool/text_reset),透传给 FriendPersona;重写轮不流。 */
   onStream?: (evt: PrStreamEvent) => void
 }
@@ -76,7 +79,7 @@ export async function chatWithPr(input: ChatWithPrInput) {
     'AGENT',
     { [OI.INPUT]: clip(input.message, 2000), 'pr.has_image': Boolean(input.imageUrl) },
     rootSpan => chatWithPrInner(input, rootSpan),
-  )
+  ).finally(() => closeSteering(input.turnId))
 }
 
 async function chatWithPrInner(input: ChatWithPrInput, rootSpan: Span) {
@@ -134,6 +137,9 @@ async function chatWithPrInner(input: ChatWithPrInput, rootSpan: Span) {
   // watchRegistered 由工具置位,收尾时随返回值告诉前端「继续等一会儿,可能有后续消息」。
   const turnContext: ChatTurnContext = { runId, threadId, watchRegistered: false, routeActivityIds: [] }
 
+  const steer = openSteering(input.turnId, threadId, runId)
+  /** 他这一轮说的全部:开头那条 + 中途补的 */
+  const said = () => [input.message, ...steer.messages.map(({ text }) => text)].join('\n')
   const userMessageId = generateId('msg')
   await db.insert(conversationMessages).values({
     id: userMessageId,
@@ -200,7 +206,8 @@ async function chatWithPrInner(input: ChatWithPrInput, rootSpan: Span) {
       | undefined
     const envData = blockData.get('environment') as { hasEnvironment: boolean } | undefined
 
-    const historyRows = recentMessages.filter(message => message.id !== userMessageId).reverse()
+    // 按 run 排除:他这条,和已经补进来的那几句
+    const historyRows = recentMessages.filter(message => message.runId !== runId).reverse()
     const { turns, priorToolCalls } = buildChatHistory(historyRows, now)
     const historyForCuration = historyRows.map(row => ({ role: row.role, content: row.content }))
 
@@ -267,9 +274,10 @@ async function chatWithPrInner(input: ChatWithPrInput, rootSpan: Span) {
       const plans = (lookedUp ? await listRacePlans().catch(() => null) : null) ?? goalData?.plans ?? []
       return {
         ...evalFacts,
+        userMessage: said(),
         // 赛程自洽校验:把绝对日期带进 Evaluator,抓回复里自编的倒计时/周次/场次间隔。
         raceSchedule: plans.map(plan => ({ name: plan.name, city: plan.city, date: plan.raceDate ?? lookedUpRaceDate(plan.research) })),
-        raceLookupDone: lookedUp || toolCalls.some(call => call.name === 'web_search') || wasRaceLookedUp(plans, input.message),
+        raceLookupDone: lookedUp || toolCalls.some(call => call.name === 'web_search') || wasRaceLookedUp(plans, said()),
         routeMap: turnContext.routeActivityIds.length ? 'shown' : toolCalls.some(call => call.name === 'show_route_map') ? 'none' : 'not_called',
       }
     }
@@ -299,13 +307,13 @@ async function chatWithPrInner(input: ChatWithPrInput, rootSpan: Span) {
     }
     // persona 带流式回调;rewrite 不带 —— 二稿 delta 交错会把客户端已收起的思考/正文搅乱,
     // 改写场景由路由层对比 streamedText 与最终 answer 后发 replace 整段替换。
-    const persona = () => callPrModel(systemPrompt, turns, { ...modelOpts, onStream: input.onStream })
+    const persona = () => callPrModel(systemPrompt, turns, { ...modelOpts, onStream: input.onStream, steer })
     // 重写 = 追加一轮(assistant 初稿 + 系统评审),模型看着自己写的定向修,而不是丢稿盲写。
     // images 会附着到最后一条 user(评审轮),模型重写时仍看得到图。
     const rewrite = (draft: string, rewriteWarnings: string[]) =>
       callPrModel(
         systemPrompt,
-        [...turns, { role: 'assistant', content: draft }, { role: 'user', content: buildChatRewriteNote(rewriteWarnings) }],
+        [...withSteer(turns, steer.messages), { role: 'assistant', content: draft }, { role: 'user', content: buildChatRewriteNote(rewriteWarnings) }],
         modelOpts,
       )
 
@@ -375,7 +383,7 @@ async function chatWithPrInner(input: ChatWithPrInput, rootSpan: Span) {
     // 问到身体数据、而手机今天还没上报 → 在这条回复下面给一个「同步身体数据」按钮。
     // 由数据状态决定,不靠模型自觉:它说没说都会出现。
     const healthSync = healthData && !healthData.freshness.receivedToday
-      && (asksAboutBody(input.message) || toolCalls.some(call => call.name === 'query_health_daily'))
+      && (asksAboutBody(said()) || toolCalls.some(call => call.name === 'query_health_daily'))
       ? { shortcut: healthShortcutName() }
       : null
 
@@ -416,9 +424,12 @@ async function chatWithPrInner(input: ChatWithPrInput, rootSpan: Span) {
     // ── curate_memory (MemoryCurator, LLM 蒸馏) ──
     // 回复落库后作为后台任务跑:既满足"输出之后再固化记忆"(不污染当前回复),又不让
     // 第二次模型调用拖慢用户拿到回复(微信/前端都不等它)。产出一律候选,晋升靠确认或多证据。
-    void curateChatMemoryInBackground(runId, userMessageId, input.message, historyForCuration, now.toISOString()).catch(error =>
+    void curateChatMemoryInBackground(runId, userMessageId, said(), historyForCuration, now.toISOString()).catch(error =>
       console.warn('[pr-chat] 后台记忆蒸馏失败:', (error as Error).message),
     )
+
+    // 中途补的话里提到的比赛:回复之后再存(开头那条在回复之前已经存过)
+    for (const { id, text } of steer.messages) void prepareChatRacePlans({ messageId: id, message: text, createdAt: now.toISOString() }, runId)
 
     // ── summarize_thread (会话标题/摘要,后台,按轮次节流) ──
     void refreshThreadSummaryInBackground(runId, threadId).catch(error =>

@@ -43,6 +43,8 @@ import {
 } from '@/lib/events'
 import { generateId } from '@/lib/utils'
 
+import { runWithSteer, withSteer, type SteerInbox } from './steering'
+
 // ── 对 model.ts 的输入契约（避免与 model.ts 产生运行时循环依赖，只传数据） ──
 
 export interface PiTurn {
@@ -98,6 +100,7 @@ export interface PiCall {
   /** 空响应时抛错而不是返回道歉文案。落库类调用必须开,否则道歉会被当成正文存下来。 */
   failOnEmpty?: boolean
   eventContext?: PiEventContext
+  steer?: SteerInbox
 }
 
 export interface PiResult {
@@ -449,12 +452,15 @@ async function buildSession(
  * 这里只负责单次 run 的完整生命周期与事件桥。
  */
 export async function runPiLoop(
-  call: PiCall,
+  input: PiCall,
   gateway: PiGateway,
   model: Model<string>,
   /** 评测注入：自带 credential 的 ModelRuntime（faux provider）；生产不传。 */
   runtimeOverride?: ModelRuntime,
 ): Promise<PiResult> {
+  // 开始之前就补的话并进他那条消息;之后补的由 runWithSteer 接
+  const steered = input.steer?.messages.length ?? 0
+  const call = { ...input, turns: withSteer(input.turns, input.steer?.messages ?? []) }
   const ctx = call.eventContext
   const tenantId = ctx?.tenantId ?? DEFAULT_TENANT_ID
   const principalId = ctx?.principalId ?? DEFAULT_PRINCIPAL_ID
@@ -513,6 +519,7 @@ export async function runPiLoop(
   let interimText = ''
   let finalText = ''
   let modelError: string | undefined
+  let thought = false
 
   const resetStreamedText = () => {
     if (textEmittedThisRound && call.onStream) {
@@ -536,6 +543,7 @@ export async function runPiLoop(
         textEmittedThisRound = true
         call.onStream?.({ type: 'text', delta: delta.delta })
       } else if (delta.type === 'thinking_delta') {
+        thought = true
         call.onStream?.({ type: 'thinking', delta: delta.delta })
       }
       return
@@ -586,7 +594,18 @@ export async function runPiLoop(
       mimeType: image.mediaType,
     }))
     const promptText = call.turns.length ? call.turns[call.turns.length - 1].content : ''
-    await session.prompt(promptText, images.length ? { images } : undefined)
+    const start = () => session.prompt(promptText, images.length ? { images } : undefined)
+    if (!call.steer) await start()
+    else {
+      await runWithSteer(session, call.steer, steered, start, {
+        register: async text => assertInjection(await emitModelVisible({ sessionId, runId, text, parentSeq: receipt.seq }), text),
+        onRestart: () => {
+          ;[finalText, interimText, modelError] = ['', '', undefined]
+          bundle.beforeCount = session.messages.length
+          if (thought) call.onStream?.({ type: 'thinking', delta: '\n\n' })
+        },
+      })
+    }
 
     // prompt 之后新增的消息里取最终正文（避免把预填历史算进去）
     for (const message of session.messages.slice(bundle.beforeCount)) {

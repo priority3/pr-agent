@@ -10,6 +10,7 @@ import jobsRoutes from '@/routes/jobs'
 import activityFeedbackRoutes from '@/routes/activity-feedback'
 import authRoutes from '@/routes/auth'
 import chatAccessRoutes from '@/routes/chat-access'
+import chatSteerRoutes from '@/routes/chat-steer'
 import checkupRoutes from '@/routes/checkups'
 import healthRoutes from '@/routes/health'
 import lifeEventsRoutes from '@/routes/life-events'
@@ -42,6 +43,7 @@ app.route('/api/pr/access', chatAccessRoutes)
 app.route('/api/pr/jobs', jobsRoutes)
 app.route('/api/pr/data', prDataRoutes)
 app.route('/api/pr/checkups', checkupRoutes)
+app.route('/api/pr/chat/steer', chatSteerRoutes)
 app.route('/api/pr', prRoutes)
 app.route('/api/health', healthRoutes)
 app.route('/api/activities', activitiesRoutes)

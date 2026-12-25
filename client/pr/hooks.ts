@@ -116,14 +116,21 @@ export function useVisualViewport(onChange?: () => void) {
 
 /**
  * 把元素实测高度写进 CSS 变量。输入区高度受 textarea 长高、图片预览、错误横幅影响,
- * 消息区底部留白不能再写死(写死 168px 时最后一条会被盖住)。
+ * 消息区底部留白不能再写死(写死 168px 时最后一条会被盖住)。高度变了通知外层重新贴底。
  */
-export function useElementHeightVar(ref: RefObject<HTMLElement | null>, varName: string) {
+export function useElementHeightVar(ref: RefObject<HTMLElement | null>, varName: string, onChange: () => void) {
+  const cb = useRef(onChange)
+  useEffect(() => {
+    cb.current = onChange
+  })
   useEffect(() => {
     const el = ref.current
     if (!el) return
     const root = document.documentElement
-    const write = () => root.style.setProperty(varName, `${Math.round(el.getBoundingClientRect().height)}px`)
+    const write = () => {
+      root.style.setProperty(varName, `${Math.round(el.getBoundingClientRect().height)}px`)
+      cb.current()
+    }
     write()
     const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(write)
     ro?.observe(el)

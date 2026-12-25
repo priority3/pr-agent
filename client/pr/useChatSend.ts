@@ -10,8 +10,12 @@ interface Deps {
   /** 会话代号:切会话/新对话会 +1,回包写状态前校验,防止旧会话的流写进新会话 */
   genRef: RefObject<number>
   abortRef: RefObject<AbortController | null>
+  /** 正在进行的这次发送的编号;插话时告诉服务端是哪一轮 */
+  turnRef: RefObject<string | null>
   setMessages: Dispatch<SetStateAction<Msg[]>>
   setSending: (value: boolean) => void
+  /** 这次结束了(在 setSending(false) 之前调):true = 正常答完,可以接着发排队的;模型没接上、拿兜底话顶的不算 */
+  onSettled: (answered: boolean) => void
   setAuthError: (value: boolean) => void
   /** 服务端新建了会话 → 由外层记住(并跳过一次历史重拉) */
   onThreadCreated: (id: string) => void
@@ -70,6 +74,8 @@ export function useChatSend(deps: Deps) {
     if (retryOf) setMessages(ms => retryReset(ms, userId))
     else setMessages(ms => [...ms, { id: userId, role: 'user', content: text, imageUrl, checkupId, status: 'sending' }])
     setSending(true)
+    const turnId = newId()
+    deps.turnRef.current = turnId
     deps.onStart()
     const controller = new AbortController()
     abortRef.current = controller
@@ -86,6 +92,7 @@ export function useChatSend(deps: Deps) {
     // 请求这一头断了但服务端很可能仍在算并会落库(网关 5xx / 流中断 / 主动停止):
     // 收尾时同样要通知外层去「等回复」,否则那条回复永远不会出现在界面上
     let replyMayLandLater = false
+    let answered = false
     const ensureAssistant = () => {
       if (assistantId) return
       const id = newId()
@@ -131,10 +138,14 @@ export function useChatSend(deps: Deps) {
       })
     })
 
-    const finish = async () => {
+    const finish = async (ok = false) => {
+      if (deps.turnRef.current === turnId) deps.turnRef.current = null
       // 只清自己那个 controller:切会话后紧接着发的新消息已经把 abortRef 换成新的了
       if (abortRef.current === controller) abortRef.current = null
-      if (alive()) setSending(false)
+      if (alive()) {
+        deps.onSettled(ok)
+        setSending(false)
+      }
       // 自愈:气泡空白(服务端已落库却没写进视图)或这头断了但服务端还在算 → 交给外层去等回复。
       // gen 已变(用户切走/新对话/删会话)时不触发:那时往当前视图写东西才是错的,
       // 回到该会话时历史自然完整;而留在屏上的空气泡由 MessageList 的兜底显性化。
@@ -146,7 +157,7 @@ export function useChatSend(deps: Deps) {
       const r = await fetch('/api/pr/chat', {
         method: 'POST',
         headers: { ...deps.authHeader(), 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: text, threadId, imageUrl, checkupId, stream: true }),
+        body: JSON.stringify({ message: text, threadId, imageUrl, checkupId, turnId, stream: true }),
         signal: controller.signal,
       })
       if (r.status === 401) {
@@ -170,7 +181,7 @@ export function useChatSend(deps: Deps) {
           applyResult(j)
           pushReply(j.answer ?? '(没有回复)')
         }
-        await finish()
+        await finish(r.ok)
         return
       }
 
@@ -209,6 +220,7 @@ export function useChatSend(deps: Deps) {
 
       if (result) {
         const answer = result.answer
+        answered = result.provider !== 'local-rule'
         const extras = { healthSync: result.healthSync ?? null, routeActivityIds: result.routeActivityIds ?? [] }
         markUser('sent')
         if (assistantId) {
@@ -269,6 +281,6 @@ export function useChatSend(deps: Deps) {
         pushError(note)
       }
     }
-    await finish()
+    await finish(answered)
   }
 }

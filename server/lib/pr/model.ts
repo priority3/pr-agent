@@ -23,6 +23,7 @@ import {
   type PiStreamEvent,
   type PiTurn,
 } from './pi-runner'
+import type { SteerInbox } from './steering'
 
 export interface PrModelResult {
   content: string
@@ -94,6 +95,8 @@ export interface PrModelCallOptions {
    * 保证旁路调用也有审计记录（二期再统一会话粒度）。
    */
   eventContext?: PiEventContext
+  /** 他中途补的话从这里进来(见 steering.ts)。 */
+  steer?: SteerInbox
 }
 
 function mapStream(evt: PiStreamEvent, sink: (e: PrStreamEvent) => void) {
@@ -152,6 +155,7 @@ export async function callPrModel(
     onStream: opts.onStream ? evt => mapStream(evt, opts.onStream!) : undefined,
     failOnEmpty: opts.failOnEmpty,
     eventContext: opts.eventContext,
+    steer: opts.steer,
   }
 
   return withSpan(

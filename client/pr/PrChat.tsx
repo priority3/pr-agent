@@ -2,23 +2,20 @@ import { useEffect, useRef, useState } from 'react'
 
 import { clearAuthImageCache } from './AuthImage'
 import Composer from './Composer'
+import EntryGate from './EntryGate'
 import { newId } from './helpers'
 import { useElementHeightVar, useStickyScroll, useVisualViewport } from './hooks'
 import { ArrowDownIcon, ChartIcon, MenuIcon, PlusIcon } from './icons'
 import MessageList from './MessageList'
 import { navigate } from './router'
-import {
-  clearStoredToken,
-  readStoredToken,
-  redeemInvite,
-  REDEEM_MESSAGES,
-  storeToken,
-  type RedeemError,
-} from './session'
+import SendQueue from './SendQueue'
+import { clearStoredToken } from './session'
 import { PrThemeStyle } from './theme'
 import ThreadDrawer from './ThreadDrawer'
 import type { Thread } from './types'
 import { useChatSend } from './useChatSend'
+import { useEntryToken } from './useEntryToken'
+import { useSendQueue, type Draft, type QueueItem } from './useSendQueue'
 import { useThreadHistory } from './useThreadHistory'
 import { useUploads } from './useUploads'
 
@@ -29,15 +26,12 @@ import { useUploads } from './useUploads'
  * 主题:作用域 CSS 变量(--pr-*),深色随系统自动切换(不依赖全局 shadcn 令牌)。
  * 免登录:一次性链接(?t=)换一枚设备令牌存 localStorage(见 session.ts)。会话/消息都存服务端。
  *
- * 结构:本文件只管状态与编排;帧解析 sse.ts、气泡 MessageList、输入区 Composer、
+ * 结构:本文件只管状态与编排;帧解析 sse.ts、气泡 MessageList、输入区 Composer、排队与插话 useSendQueue、
  * 会话抽屉 ThreadDrawer、滚动/视口 hooks.ts、主题 theme.tsx。
  */
 export default function PrChatPage() {
-  const [token, setToken] = useState<string | null>(null)
-  const [ready, setReady] = useState(false)
+  const { token, ready, entryError } = useEntryToken()
   const [authError, setAuthError] = useState(false)
-  // 兑换一次性链接失败的原因(空态里展示,区分「链接用过了」和「网络不通」)
-  const [entryError, setEntryError] = useState<RedeemError | null>(null)
   const [threads, setThreads] = useState<Thread[]>([])
   const [threadId, setThreadId] = useState<string | null>(null)
   const [input, setInput] = useState('')
@@ -49,6 +43,7 @@ export default function PrChatPage() {
   const composerRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const abortRef = useRef<AbortController | null>(null)
+  const turnRef = useRef<string | null>(null)
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   // sending 的镜像:补拉 timer 触发时要读最新值(闭包里的 state 是旧的)
   const sendingRef = useRef(false)
@@ -85,53 +80,11 @@ export default function PrChatPage() {
 
   const { atBottom, hasNew, scrollToBottom, keepPinned } = useStickyScroll(scrollRef, messages, sending)
   useVisualViewport(keepPinned)
-  useElementHeightVar(composerRef, '--pr-composer-h')
+  useElementHeightVar(composerRef, '--pr-composer-h', keepPinned)
 
   useEffect(() => {
     scrollToBottomRef.current = scrollToBottom
   }, [scrollToBottom])
-
-  // 令牌初始化(mount 后读浏览器 API):本地令牌优先,否则拿 URL 上的一次性 t 去兑换
-  useEffect(() => {
-    let alive = true
-
-    void (async () => {
-      const stored = readStoredToken()
-      if (stored) {
-        if (alive) {
-          setToken(stored)
-          setReady(true)
-        }
-        return
-      }
-
-      const url = new URL(window.location.href)
-      const t = url.searchParams.get('t')
-      if (!t) {
-        if (alive) setReady(true)
-        return
-      }
-
-      const outcome = await redeemInvite(t)
-      if (!alive) return
-
-      if (outcome.ok) {
-        storeToken(outcome.token)
-        setToken(outcome.token)
-      } else {
-        setEntryError(outcome.reason)
-      }
-      setReady(true)
-
-      // 无论成败都把 t 从地址栏抹掉:成功了它已作废,失败了留着也只会误导人刷新重试。
-      url.searchParams.delete('t')
-      window.history.replaceState({}, '', url.pathname + url.search)
-    })()
-
-    return () => {
-      alive = false
-    }
-  }, [])
 
   useEffect(() => () => {
     if (noticeTimer.current) clearTimeout(noticeTimer.current)
@@ -219,6 +172,7 @@ export default function PrChatPage() {
     selfSetThreadRef.current = null
     stopReplyWait()
     stopWatch()
+    queue.pause()
     markSending(false)
   }
 
@@ -257,6 +211,7 @@ export default function PrChatPage() {
     if (!ok) { showNotice('删除失败,请重试'); return }
 
     // 先按本地列表推进:即使随后的列表刷新失败,也不会清空侧栏 / 把用户踢走
+    queue.drop(id)
     const rest = threads.filter(t => t.id !== id)
     setThreads(rest)
     if (id === threadId) {
@@ -283,11 +238,14 @@ export default function PrChatPage() {
     threadId,
     genRef,
     abortRef,
+    turnRef,
     setMessages,
     setSending: markSending,
+    onSettled: answered => { if (!answered) queue.pause() },
     setAuthError: onAuthError,
     onThreadCreated: id => {
       selfSetThreadRef.current = id
+      queue.adopt(id)
       setThreadId(id)
       localStorage.setItem('pr_chat_thread', id)
     },
@@ -312,16 +270,57 @@ export default function PrChatPage() {
     },
   })
 
-  const canSend = (input.trim().length > 0 || !!pendingImageUrl) && !sending && !uploading && !authError
+  const queue = useSendQueue({
+    authHeader,
+    onAuthError,
+    threadId,
+    sending,
+    ready: Boolean(token) && !authError && historyState === 'ready',
+    turnRef,
+    genRef,
+    send: draft => void sendMessage(draft),
+    // 服务端存的顺序是:他的话、插的这句、PR 的回复。画在正在写的那条前面,刷新后位置不变
+    onSteered: item => setMessages(ms => {
+      const at = ms.at(-1)?.role === 'assistant' ? ms.length - 1 : ms.length
+      return [...ms.slice(0, at), { id: item.id, role: 'user', content: item.text, status: 'sent' }, ...ms.slice(at)]
+    }),
+    onFail: showNotice,
+  })
 
-  function submit() {
-    const text = input.trim()
-    if (!canSend || !token) return
-    // 输入清空只做在真正发出的那一刻;失败后原文还留在那条失败气泡里,可一键重试
+  const canSend = (input.trim().length > 0 || !!pendingImageUrl) && !uploading && !authError
+
+  /** 输入清空只做在交出去的那一刻;失败后原文还留在那条失败气泡里,可一键重试 */
+  function clearInput() {
     setInput('')
-    if (textareaRef.current) textareaRef.current.style.height = 'auto'
     setPendingImageUrl(null)
-    void sendMessage({ text, imageUrl: pendingImageUrl })
+  }
+
+  /** PR 正在回复就排队,否则直接发 */
+  function sendOrQueue(draft: Draft): QueueItem | null {
+    if (sending || (queue.items.length > 0 && !queue.paused)) return queue.add(draft)
+    void sendMessage(draft)
+    return null
+  }
+  // 读报告要等好几秒,等完时 PR 可能刚答完、刚建好会话,要用那时候的状态
+  const sendOrQueueRef = useRef(sendOrQueue)
+  useEffect(() => {
+    sendOrQueueRef.current = sendOrQueue
+  })
+
+  function submit(steer: boolean) {
+    if (!canSend || !token) return
+    const queued = sendOrQueue({ text: input.trim(), imageUrl: pendingImageUrl, checkupId: null })
+    clearInput()
+    if (steer && queued && !queued.imageUrl) void queue.steer(queued)
+  }
+
+  /** 排着的话拿回输入框改;框里已经写了的接在后面,不覆盖 */
+  function editQueued(item: QueueItem) {
+    if (item.imageUrl && pendingImageUrl) { showNotice('输入框里已经有一张图了，先发掉或移除再改这条'); return }
+    queue.remove(item.id)
+    setInput([item.text, input].filter(Boolean).join('\n'))
+    if (item.imageUrl) setPendingImageUrl(item.imageUrl)
+    textareaRef.current?.focus()
   }
 
   /** 传上去读出指标,连同输入框里已经写好的话一起发出。 */
@@ -330,10 +329,8 @@ export default function PrChatPage() {
     const checkupId = await uploadCheckup(file)
     // 读报告时切走了会话,就别发到别的会话里;报告已经存下,PR 照样知道
     if (!checkupId || genRef.current !== gen) return
-    const text = textareaRef.current?.value.trim() ?? ''
+    sendOrQueueRef.current({ text: textareaRef.current?.value.trim() ?? '', imageUrl: null, checkupId })
     setInput('')
-    if (textareaRef.current) textareaRef.current.style.height = 'auto'
-    void sendMessage({ text, imageUrl: null, checkupId })
   }
 
   /** 身体数据同步到了:把最后问的那句原样再问一遍 */
@@ -349,24 +346,7 @@ export default function PrChatPage() {
     void sendMessage({ text: target.content, imageUrl: target.imageUrl ?? null, checkupId: target.checkupId, retryOf: target })
   }
 
-  if (ready && !token) {
-    return (
-      <div className="pr flex h-[100dvh] items-center justify-center p-6 text-center" style={{ background: 'var(--pr-bg)', color: 'var(--pr-text-2)' }}>
-        <PrThemeStyle />
-        <div>
-          <div className="pr-breath mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full" style={{ background: '#fff', border: '1px solid var(--pr-line-strong)' }}>
-            <img src="/pr-logo.png" alt="RunPaceFlow" className="h-10 w-10" />
-          </div>
-          <p className="pr-rise text-sm" style={{ color: 'var(--pr-text)' }}>
-            {entryError ? REDEEM_MESSAGES[entryError] : '请用管理端生成的一次性链接进入。'}
-          </p>
-          <p className="pr-rise mt-1.5 text-xs" style={{ color: 'var(--pr-muted)', animationDelay: '80ms' }}>
-            {entryError ? '(链接一次有效)' : '(缺少访问令牌)'}
-          </p>
-        </div>
-      </div>
-    )
-  }
+  if (ready && !token) return <EntryGate error={entryError} />
 
   const currentTitle = threads.find(t => t.id === threadId)?.title ?? (threadId ? 'PR 对话' : '新对话')
 
@@ -471,6 +451,18 @@ export default function PrChatPage() {
         sending={sending}
         uploading={uploading}
         canSend={canSend}
+        queue={(
+          <SendQueue
+            items={queue.items}
+            paused={queue.paused}
+            sending={sending}
+            steeringId={queue.steeringId}
+            onSteer={item => void queue.steer(item)}
+            onEdit={editQueued}
+            onRemove={queue.remove}
+            onResume={queue.resume}
+          />
+        )}
         disabled={authError}
         authError={authError}
         notice={notice}

@@ -141,6 +141,11 @@ html[data-pr-theme="dark"] .pr{
 .pr .pr-fold summary::-webkit-details-marker{display:none}
 .pr .pr-fold-mark{color:var(--pr-muted);transition:transform .2s var(--pr-ease)}
 .pr .pr-fold[open] .pr-fold-mark{transform:rotate(90deg)}
+/* 排队的消息:手指点得准的小文字按钮 */
+.pr .pr-queue{background:var(--pr-bg);border:1px solid var(--pr-line-strong)}
+.pr .pr-queue-act{display:inline-flex;align-items:center;justify-content:center;flex:none;min-width:34px;height:34px;padding:0 7px;border-radius:8px;font-size:12px;color:var(--pr-text-2)}
+.pr .pr-queue-act:active{background:var(--pr-sel)}
+.pr .pr-queue-act:disabled{opacity:.4}
 /* 按钮:主按钮深色实心,强调色不当按钮底色 */
 .pr .pr-btn{display:inline-flex;align-items:center;justify-content:center;height:34px;padding:0 14px;border-radius:9px;border:1px solid var(--pr-line-strong);background:transparent;color:var(--pr-text);font-size:13px;transition:transform .25s var(--pr-spring),opacity .2s}
 .pr .pr-btn:active{transform:scale(.97)}

@@ -59,6 +59,8 @@ pr.post('/chat', withPrChatAuth, async c => {
     return c.json({ error: 'message, imageUrl or checkupId required' }, 400)
   }
   const threadId = typeof body.threadId === 'string' ? body.threadId : null
+  // 页面给这次发送起的编号,插话时靠它找到这一轮(见 lib/pr/steering.ts)
+  const turnId = typeof body.turnId === 'string' ? body.turnId : null
 
   // 非流式路径:原有行为,一次性 JSON(旧客户端/微信回调等继续可用)。
   if (body.stream !== true) {
@@ -97,6 +99,7 @@ pr.post('/chat', withPrChatAuth, async c => {
           threadId,
           imageUrl,
           checkupId,
+          turnId,
           onStream: evt => {
             if (evt.type === 'thinking') send('thinking', { delta: evt.delta })
             else if (evt.type === 'text') {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 
 import AuthImage from './AuthImage'
 import { CameraIcon, CloseIcon, ImageIcon, PlusIcon, ReportIcon, SendIcon, Spinner, StopIcon } from './icons'
@@ -8,11 +8,14 @@ interface Props {
   textareaRef: RefObject<HTMLTextAreaElement | null>
   input: string
   onInputChange: (value: string) => void
-  onSubmit: () => void
+  /** PR 正在回复时发出的默认排队;steer = 直接插话 */
+  onSubmit: (steer: boolean) => void
   onStop: () => void
   sending: boolean
   uploading: boolean
   canSend: boolean
+  /** 排着还没发的话(见 SendQueue) */
+  queue: ReactNode
   /** 令牌失效:整个输入区禁用(再发也只会失败) */
   disabled: boolean
   authError: boolean
@@ -49,15 +52,17 @@ export default function Composer(props: Props) {
     if (e.nativeEvent.isComposing || e.keyCode === 229) return
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault()
-      props.onSubmit()
+      props.onSubmit(e.metaKey || e.ctrlKey)
     }
   }
 
-  /* textarea 随内容自动长高(封顶 128px),发出后由外层复位 */
-  function autoGrow(el: HTMLTextAreaElement) {
+  // textarea 随内容自动长高(封顶 128px);发出后清空、把排队的话拿回来改,都会跟着变
+  useLayoutEffect(() => {
+    const el = textareaRef.current
+    if (!el) return
     el.style.height = 'auto'
     el.style.height = `${Math.min(el.scrollHeight, 128)}px`
-  }
+  }, [input, textareaRef])
 
   function pick(e: ChangeEvent<HTMLInputElement>, onPick = props.onPickFile) {
     const f = e.target.files?.[0]
@@ -77,6 +82,7 @@ export default function Composer(props: Props) {
           {props.notice}
         </div>
       )}
+      {props.queue}
       <input ref={cameraRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={e => pick(e)} />
       <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={e => pick(e)} />
       <input ref={reportRef} type="file" accept="application/pdf,.pdf" className="hidden" onChange={e => pick(e, props.onPickReport)} />
@@ -96,7 +102,7 @@ export default function Composer(props: Props) {
             <button
               type="button"
               onClick={() => setAttachOpen(open => !open)}
-              disabled={uploading || sending || disabled}
+              disabled={uploading || disabled}
               className={`pr-tap pr-plus flex h-[26px] w-[26px] items-center justify-center rounded-[7px] disabled:opacity-40 ${attachOpen ? 'pr-plus-open' : ''}`}
               style={{ color: 'var(--pr-text-2)' }}
               aria-label="添加图片或体检报告"
@@ -120,24 +126,38 @@ export default function Composer(props: Props) {
           <textarea
             ref={textareaRef}
             value={input}
-            onChange={e => { props.onInputChange(e.target.value); autoGrow(e.target) }}
+            onChange={e => props.onInputChange(e.target.value)}
             onKeyDown={onKeyDown}
             rows={1}
             disabled={disabled}
-            placeholder={disabled ? '访问已失效' : '和 PR 说点什么…'}
+            placeholder={disabled ? '访问已失效' : sending ? '接着说，会排在后面…' : '和 PR 说点什么…'}
             className="pr-input pr-scroll max-h-32 min-h-[30px] flex-1 resize-none bg-transparent px-1.5 py-1 text-[14px] outline-none disabled:opacity-50"
             style={{ color: 'var(--pr-text)' }}
           />
-          <button
-            type="button"
-            onClick={() => (sending ? props.onStop() : props.onSubmit())}
-            disabled={!sending && !canSend}
-            className="pr-send flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px]"
-            style={{ background: 'var(--pr-text)', color: 'var(--pr-bg)' }}
-            aria-label={sending ? '停止' : '发送'}
-          >
-            {sending ? <StopIcon size={15} /> : <SendIcon size={15} />}
-          </button>
+          {/* 回复中:没写字只有停止;写了字,停止让到旁边,主按钮变成发送(排队) */}
+          {sending && (
+            <button
+              type="button"
+              onClick={props.onStop}
+              className="pr-send flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px]"
+              style={canSend ? { color: 'var(--pr-text-2)' } : { background: 'var(--pr-text)', color: 'var(--pr-bg)' }}
+              aria-label="停止"
+            >
+              <StopIcon size={15} />
+            </button>
+          )}
+          {(!sending || canSend) && (
+            <button
+              type="button"
+              onClick={() => props.onSubmit(false)}
+              disabled={!canSend}
+              className="pr-send flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px]"
+              style={{ background: 'var(--pr-text)', color: 'var(--pr-bg)' }}
+              aria-label={sending ? '排队发送' : '发送'}
+            >
+              <SendIcon size={15} />
+            </button>
+          )}
         </div>
       </div>
     </div>

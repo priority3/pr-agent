@@ -22,9 +22,11 @@ import { generateId } from '@/lib/utils'
 import { getLatestHealthDailyMetrics } from './health'
 import { getFriendProfile, listMemories, type MemoryContext } from './memory'
 import { callPrModel, parseModelJson } from './model'
+import { loadLooks, type PersonaLook, type PersonaLooks } from './persona-look'
 import { getRaceGoalContext } from './race-goals'
+import { shanghaiDate, shiftDate } from './shanghai-time'
 
-export const PERSONA_BUILDER_VERSION = 'persona-v1'
+export const PERSONA_BUILDER_VERSION = 'persona-v2'
 
 export interface PersonaTrait {
   key: string
@@ -43,16 +45,11 @@ export interface PersonaTagBubble {
 }
 
 export interface PersonaRenderManifest {
-  manifestVersion: 'rm.v1'
-  user: {
-    /** 模型变体 id;前端缺对应文件时回落 base。 */
-    model: 'base' | 'body-slim' | 'body-strong'
-    /** 身高映射整体缩放,clamp [0.92, 1.08]。 */
-    scale: number
-    expression: 'neutral' | 'happy' | 'tired'
-    idle: 'breath'
-    props: string[]
-  }
+  manifestVersion: 'rm.v2'
+  /** 今天的样子(见 persona-look.ts) */
+  look: PersonaLook
+  /** 过去每个有运动的月份的样子,旧的在前 */
+  pastLooks: PersonaLooks['past']
   companion: {
     sprite: 'happy' | 'worried' | 'cheering' | 'neutral'
     bubble: string | null
@@ -115,9 +112,11 @@ async function collectInputs(): Promise<ProjectionInputs> {
 }
 
 /** 输入指纹:任何会影响投影结果的字段都要进来(daysUntilRace 随日期变,天然让 cron 兜底日更)。 */
-function computeInputHash(inputs: ProjectionInputs) {
+function computeInputHash(inputs: ProjectionInputs, looks: PersonaLooks) {
   return sha256(
     JSON.stringify({
+      builder: PERSONA_BUILDER_VERSION,
+      looks,
       mem: inputs.memories.map(m => [m.id, m.content, m.confidence]),
       name: inputs.profile?.displayName ?? null,
       health: inputs.health.map(h => [h.date, h.recoveryLabel]),
@@ -248,6 +247,13 @@ async function distillLlmTraits(
   }
 }
 
+/** 他自己说过的身高体重;两个都有才能算身材。 */
+function saidBody(traits: PersonaTrait[]) {
+  const read = (key: string) => Number(traits.find(trait => trait.key === key)?.value)
+  const [heightCm, weightKg] = [read('body.height_cm'), read('body.weight_kg')]
+  return heightCm && weightKg ? { date: null, heightCm, weightKg, source: '你跟 PR 说过' } : null
+}
+
 // ─── renderManifest 解析(纯规则)─────────────────────────────────────────────
 
 const COMPANION_BUBBLE: Record<TrainingLoad, string> = {
@@ -257,12 +263,8 @@ const COMPANION_BUBBLE: Record<TrainingLoad, string> = {
   high: '跑量拉起来了,记得留恢复日!',
 }
 
-function resolveManifest(traits: PersonaTrait[], inputs: ProjectionInputs): PersonaRenderManifest {
-  const byKey = new Map(traits.map(t => [t.key, t]))
-  const height = Number(byKey.get('body.height_cm')?.value)
-  const build = String(byKey.get('body.build')?.value ?? '')
-  const recovery = String(byKey.get('state.recovery')?.value ?? 'unknown')
-  const load = String(byKey.get('state.training_load')?.value ?? 'steady') as TrainingLoad
+function resolveManifest(traits: PersonaTrait[], inputs: ProjectionInputs, looks: PersonaLooks): PersonaRenderManifest {
+  const load = String(traits.find(t => t.key === 'state.training_load')?.value ?? 'steady') as TrainingLoad
 
   // 气泡:已生效记忆按 伤病/纠正 置顶 + 新鲜度取前 10。
   const prioritized = [...inputs.memories].sort((a, b) => {
@@ -280,15 +282,9 @@ function resolveManifest(traits: PersonaTrait[], inputs: ProjectionInputs): Pers
   }))
 
   return {
-    manifestVersion: 'rm.v1',
-    user: {
-      model: build === 'slim' ? 'body-slim' : build === 'strong' ? 'body-strong' : 'base',
-      // Reason: 172cm 作缩放基准(VRoid 样板身高),clamp 防极端值把人物撑出场景。
-      scale: Number.isFinite(height) ? Math.min(1.08, Math.max(0.92, height / 172)) : 1,
-      expression: recovery === 'poor' ? 'tired' : recovery === 'good' ? 'happy' : 'neutral',
-      idle: 'breath',
-      props: inputs.raceGoals.some(g => g.daysUntilRace >= 0) ? ['race-bib'] : [],
-    },
+    manifestVersion: 'rm.v2',
+    look: looks.now,
+    pastLooks: looks.past,
     companion: {
       sprite: load === 'recovering' ? 'worried' : load === 'high' ? 'cheering' : load === 'idle' ? 'neutral' : 'happy',
       bubble: COMPANION_BUBBLE[load] ?? null,
@@ -330,6 +326,7 @@ async function writeTraitEvents(previous: PersonaTrait[], next: PersonaTrait[]) 
 
 // ─── 入口 ───────────────────────────────────────────────────────────────────
 
+/** 上一次算好的。版本旧了(字段对不上)也照样返回,由调用方决定要不要重算。 */
 export async function getPersonaState(): Promise<PersonaPayload | null> {
   const db = await getActivitiesDb()
   const rows = await db.select().from(personaState).where(eq(personaState.id, 'singleton')).limit(1)
@@ -360,15 +357,19 @@ export async function listPersonaEvents(limit = 50) {
  * 挂点:projectFriendProfile 尾部 fire-and-forget(覆盖记忆变更/健康上报/周总结全部触发源)+ cron 兜底。
  */
 export async function projectPersona(opts: { force?: boolean } = {}): Promise<{ updated: boolean; events: number }> {
-  const inputs = await collectInputs()
-  const inputHash = computeInputHash(inputs)
-  const previous = await getPersonaState()
+  const [inputs, previous] = await Promise.all([collectInputs(), getPersonaState()])
+  // Reason: 身高体重也可能是他聊天时说的,由下面的蒸馏得出。蒸馏要花钱,只在记忆变了才跑,
+  // 所以先用上一版的结果算指纹;记忆真变了,指纹本来就会变,下面再用新结果重算一遍样子。
+  // 手表数据断了几天的话,旧的恢复情况不能当成昨晚的
+  const [latest] = inputs.health
+  const recovery = latest && latest.date >= shiftDate(shanghaiDate(), -1) ? latest.recoveryLabel : 'unknown'
+  const inputHash = computeInputHash(inputs, await loadLooks({ recovery, said: saidBody(previous?.llmTraits ?? []) }))
   if (!opts.force && previous?.inputHash === inputHash) return { updated: false, events: 0 }
 
   const memHash = sha256(inputs.memories.map(m => `${m.id}:${m.content}`).join('\n'))
   const llmTraits = await distillLlmTraits(inputs.memories, memHash, previous)
   const traits = [...buildDeterministicTraits(inputs), ...llmTraits]
-  const renderManifest = resolveManifest(traits, inputs)
+  const renderManifest = resolveManifest(traits, inputs, await loadLooks({ recovery, said: saidBody(llmTraits) }))
 
   const events = await writeTraitEvents(previous?.traits ?? [], traits).catch(error => {
     console.warn('[persona] 变更史写入失败:', (error as Error).message)

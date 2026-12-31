@@ -6,15 +6,15 @@ import { Hono } from 'hono'
 
 import { withAuth, withLoreIngestAuth } from '@/middleware/auth'
 import { ingestLoreCapture } from '@/lib/pr/lore-ingest'
-import { getPersonaState, listPersonaEvents, projectPersona } from '@/lib/pr/persona'
+import { getPersonaState, listPersonaEvents, PERSONA_BUILDER_VERSION, projectPersona } from '@/lib/pr/persona'
 import { getPersonaLive } from '@/lib/pr/presence'
 
 const persona = new Hono()
 
-// 读投影;还没有(首次访问)就现算一份,保证页面永远有东西可渲染。
+// 读投影;还没有(首次访问)或是旧版本留下的,就现算一份,保证页面永远有东西可渲染。
 persona.get('/', withAuth, async c => {
   let state = await getPersonaState()
-  if (!state) {
+  if (state?.builderVersion !== PERSONA_BUILDER_VERSION) {
     await projectPersona({ force: true })
     state = await getPersonaState()
   }

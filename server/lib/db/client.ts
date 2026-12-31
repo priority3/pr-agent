@@ -278,6 +278,11 @@ export async function ensureActivitiesSchema(client: Client) {
         payload_json text,
         created_at integer DEFAULT (unixepoch()) NOT NULL
       )`,
+      `CREATE TABLE IF NOT EXISTS persona_wear (
+        part text PRIMARY KEY NOT NULL,
+        item_json text NOT NULL,
+        updated_at integer DEFAULT (unixepoch()) NOT NULL
+      )`,
       `CREATE TABLE IF NOT EXISTS health_checkups (
         id text PRIMARY KEY NOT NULL,
         date text,

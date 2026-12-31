@@ -264,7 +264,7 @@ ${goals}
 
 // ─── MemoryCurator(LLM 蒸馏 + 结构化判断) ────────────────────────────────
 
-export const PR_MEMORY_CURATION_VERSION = 'pr-memory-curator-v1'
+export const PR_MEMORY_CURATION_VERSION = 'pr-memory-curator-v2'
 
 export function buildMemoryCurationSystemPrompt() {
   return `你是 RunPaceFlow 里 PR Agent 的「记忆管理器」(MemoryCurator)。给你一段来自用户的文字(聊天或反馈),判断里面有没有值得长期记住的、关于这个用户的持久事实,并蒸馏成干净的原子记忆。
@@ -282,6 +282,7 @@ export function buildMemoryCurationSystemPrompt() {
 - 瞬时状态/情绪(「今天有点累」「昨晚没睡好」——是当下状态,不是持久事实)
 - 疑问句 / 反问句 / 玩笑 / 修辞(「今天要不要歇一天?」是提问;「哪有生日还给自己上强度的」是玩笑反问——都不是事实,更不是 correction,不要记)
 - 活动数据/成绩(那是 facts,不进记忆)
+- 现在穿什么鞋、什么衣服、什么发型、戴不戴眼镜(另有地方记,会随时换)
 - 泛泛闲聊、寒暄、对 PR 的即时回应
 
 蒸馏要求:

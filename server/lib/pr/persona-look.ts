@@ -10,6 +10,7 @@ import { getActivitiesDb } from '@/lib/db/client'
 import { activities } from '@/lib/db/schema'
 
 import { listCheckups } from './checkups'
+import { isDrawn, listWear, lookWear, wearText, type LookWear, type Wear } from './persona-wear'
 import { keepRaceOfDay, listPlannedRaceDays, raceBasis, type PlannedRaceDays } from './race-history'
 import { listRaceGoals } from './race-goals'
 import { listRacePlans } from './race-plans'
@@ -28,6 +29,8 @@ export interface PersonaLook {
   bib: { name: string; distanceKm: number | null; daysLeft: number | null } | null
   /** 脖子上的奖牌数 */
   medals: number
+  /** 他亲口说过的打扮;没说的那几样按 outfit 的季节来 */
+  wear?: LookWear
   why: Array<{ part: string; text: string }>
 }
 
@@ -59,6 +62,7 @@ export interface LookInputs {
   plannedRaces: PlannedRaceDays
   nextRace: { name: string; date: string | null; distanceKm: number | null } | null
   recovery: string
+  wear?: Wear
 }
 
 const LOAD_WINDOW_DAYS = 28
@@ -83,6 +87,19 @@ function outfitOf(month: number): [PersonaLook['outfit'], Part] {
   if (month >= 5 && month <= 9) return ['summer', { part: '衣服', text: `${month} 月，穿短袖短裤` }]
   if (month === 12 || month <= 2) return ['winter', { part: '衣服', text: `${month} 月，穿外套长裤` }]
   return ['mild', { part: '衣服', text: `${month} 月，长袖配短裤` }]
+}
+
+/** 他说过的打扮:哪几样照他说的画,逐条写明;只说了一半的,另一半还按季节。 */
+function wearWhy(wear: Wear, month: number, seasonWhy: Part): Part[] {
+  const said = (['top', 'bottom'] as const).filter(part => isDrawn(part, wear[part]))
+  const clothes = said.map(part => wearText(part, wear[part] ?? {})).join('、')
+  const rest = said.length === 1 ? `，${said[0] === 'top' ? '裤子' : '上衣'}按 ${month} 月的季节` : ''
+  return [
+    said.length ? { part: '衣服', text: `你说过穿${clothes}${rest}` } : seasonWhy,
+    ...(isDrawn('shoes', wear.shoes) ? [{ part: '鞋', text: `你说过穿${wearText('shoes', wear.shoes ?? {})}` }] : []),
+    ...(isDrawn('hair', wear.hair) ? [{ part: '发型', text: `你说过是${wearText('hair', wear.hair ?? {})}` }] : []),
+    ...(wear.glasses ? [{ part: '眼镜', text: `你说过${wearText('glasses', wear.glasses)}` }] : []),
+  ]
 }
 
 function girthOf(bodies: BodyMeasure[], asOf: string): [number, Part] {
@@ -147,7 +164,9 @@ export function buildLooks(input: LookInputs): PersonaLooks {
   const best = Math.max(recent, ...[...months.values()].map(hoursOf))
 
   const [pose, poseWhy] = poseNow(inputs)
-  const [outfit, outfitWhy] = outfitOf(Number(input.today.slice(5, 7)))
+  const month = Number(input.today.slice(5, 7))
+  const [outfit, outfitWhy] = outfitOf(month)
+  const wear = lookWear(input.wear ?? {})
   const [girth, girthWhy] = girthOf(input.bodies, input.today)
   const [tone, toneWhy] = toneOf(recent, best, '最近 4 周')
   const [medals, medalsWhy] = medalsOf(inputs, input.today)
@@ -161,8 +180,9 @@ export function buildLooks(input: LookInputs): PersonaLooks {
     tone,
     bib: race && { name: race.name, distanceKm: race.distanceKm, daysLeft },
     medals,
+    ...(wear ? { wear } : {}),
     why: [
-      poseWhy, outfitWhy,
+      poseWhy, ...wearWhy(input.wear ?? {}, month, outfitWhy),
       ...(race ? [{ part: '号码布', text: `${race.name}，${daysLeft === null ? '日期还没定' : daysLeft === 0 ? '就是今天' : `还有 ${daysLeft} 天`}` }] : []),
       ...toneWhy, girthWhy, ...medalsWhy,
     ],
@@ -212,13 +232,14 @@ async function nextRace(today: string): Promise<LookInputs['nextRace']> {
 export async function loadLooks({ recovery, said }: { recovery: string; said: BodyMeasure | null }): Promise<PersonaLooks> {
   const today = shanghaiDate()
   const db = await getActivitiesDb()
-  const [rows, bodies, plannedRaces, race] = await Promise.all([
+  const [rows, bodies, plannedRaces, race, wear] = await Promise.all([
     db.select({
       startTime: activities.startTime, type: activities.type, duration: activities.duration, distance: activities.distance, raceName: activities.raceName,
     }).from(activities).orderBy(asc(activities.startTime)),
     measuredBodies(),
     listPlannedRaceDays(),
     nextRace(today),
+    listWear(),
   ])
   return buildLooks({
     today,
@@ -226,6 +247,7 @@ export async function loadLooks({ recovery, said }: { recovery: string; said: Bo
     bodies: said ? [said, ...bodies] : bodies,
     plannedRaces,
     nextRace: race,
+    wear,
     activities: rows.map(row => ({
       date: shanghaiDate(row.startTime), type: row.type, seconds: Number(row.duration) || 0, distanceKm: (Number(row.distance) || 0) / 1000, raceName: row.raceName,
     })),

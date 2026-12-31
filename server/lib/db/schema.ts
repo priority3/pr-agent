@@ -499,6 +499,13 @@ export const personaState = sqliteTable('persona_state', {
     .default(sql`(unixepoch())`),
 })
 
+/** 他说过的打扮,一样一行(见 server/lib/pr/persona-wear.ts)。没有的那几样分身按季节画。 */
+export const personaWear = sqliteTable('persona_wear', {
+  part: text('part').primaryKey(), // top | bottom | shoes | hair | glasses
+  itemJson: text('item_json').notNull(),
+  updatedAt: integer('updated_at', { mode: 'timestamp' }).notNull().default(sql`(unixepoch())`),
+})
+
 /** 分身特征变更史:每次投影 diff 非空才写,供成长回放/审计。 */
 export const personaEvents = sqliteTable('persona_events', {
   id: text('id').primaryKey(),

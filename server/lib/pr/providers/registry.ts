@@ -19,6 +19,7 @@ import { profileProvider } from './profile'
 import { raceGoalsProvider } from './race-goals'
 import { routeMapProvider } from './route-map'
 import { syncProvider } from './sync'
+import { wardrobeProvider } from './wardrobe'
 import { webSearchProvider } from './web-search'
 import type { ChatContextInput, ContextBlock, ContextProvider } from './types'
 
@@ -31,6 +32,7 @@ export const PR_CONTEXT_PROVIDERS: ContextProvider[] = [
   activitiesProvider,
   raceGoalsProvider,
   environmentProvider,
+  wardrobeProvider,
   // 只提供工具、不产出上下文区块(load 恒为 null),排在最后。
   syncProvider,
   webSearchProvider,
